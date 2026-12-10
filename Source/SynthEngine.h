@@ -9,7 +9,20 @@
 /** Knob values for one audio block, already converted to useful units. */
 struct SynthParams
 {
-    float shape     = 0.0f;     // 0 .. 1, wavetable position
+    // Oscillator A.
+    float shapeA = 0.0f;    // 0 .. 1, wavetable position
+    float levelA = 0.8f;    // 0 .. 1
+    float panA   = 0.0f;    // -1 .. 1
+    float octA   = 0.0f;    // octaves, -2 .. 2
+    float fmA    = 0.0f;    // 0 .. 1, how much OSC B moves OSC A
+
+    // Oscillator B.
+    float shapeB = 0.0f;
+    float levelB = 0.4f;
+    float panB   = 0.0f;
+    float octB   = 0.0f;
+    float fmB    = 0.0f;    // 0 .. 1, how much OSC A moves OSC B
+
     float cutoff    = 6000.0f;  // Hz
     float resonance = 0.10f;    // 0.05 .. 0.95
     float attack    = 0.01f;    // seconds
@@ -106,23 +119,28 @@ private:
 
     SynthParams params;
 
-    double phase[maxUnison] {};
-    double phaseDelta[maxUnison] {};
+    // Two oscillators, each with up to 8 unison copies.
+    double phaseA[maxUnison] {};
+    double phaseB[maxUnison] {};
+    double deltaA[maxUnison] {};
+    double deltaB[maxUnison] {};
     float panL[maxUnison] {};
     float panR[maxUnison] {};
     int unisonCount = 1;
     float unisonGain = 1.0f;
 
+    float lastA = 0.0f, lastB = 0.0f;   // for oscillator FM
     double noteFrequency = 440.0;
     float noteGain = 0.0f;
-    int mip = 0;
+    int mipA = 0, mipB = 0;
 };
 
 //==============================================================================
-/** 16 voice wavetable synth with one low pass filter per voice.
+/** 16 voice wavetable synth with two oscillators, cross FM and one low pass
+    filter per voice.
 
-    Every voice can play up to 8 detuned copies of the wavetable, spread
-    across the stereo field.
+    Every oscillator can play up to 8 detuned copies, spread across the stereo
+    field. OSC A and OSC B can modulate each other (FM).
 */
 class SynthEngine
 {

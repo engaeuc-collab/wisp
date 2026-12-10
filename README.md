@@ -1,41 +1,73 @@
 # Wisp
 
 A small wavetable synth for FL Studio (VST3). It is built with JUCE 8 and C++.
-It starts simple: one wavetable oscillator, one filter, two envelopes and
-unison, with 16 voices. More parts can be added later.
+It has two wavetable oscillators with cross FM, a voice filter, two envelopes,
+unison and a MIX section with nine effects. The window has four season themes.
 
 ## What it does
 
-| Knob       | Range          | What it does                                                    |
-| ---------- | -------------- | --------------------------------------------------------------- |
-| **Shape**  | 0 … 100 %      | Moves through five wavetables: sine, triangle, saw, square, bright. |
-| **Cutoff** | 20 Hz … 18 kHz | Low pass filter cutoff.                                          |
-| **Reso**   | 0 … 100 %      | Filter resonance.                                                |
-| **Unison** | 1 … 8          | Number of detuned oscillator copies per voice.                   |
-| **Detune** | 0 … 50 cents   | Total pitch spread between the copies. 0 cent keeps them in tune. |
-| **Spread** | 0 … 100 %      | Stereo width of the copies. 0 % is mono.                         |
-| **Volume** | -60 … 0 dB     | Output level.                                                    |
-| **Attack** | 1 ms … 2 s     | Volume envelope attack time.                                     |
-| **Decay**  | 10 ms … 3 s    | Volume envelope decay time.                                      |
-| **Sustain**| 0 … 100 %      | Volume envelope level while the key is held.                     |
-| **Release**| 10 ms … 5 s    | Volume envelope release time.                                    |
-| **Env Amt**| -100 … 100 %   | How far the filter envelope moves the cutoff. 100 % is 6 octaves up, -100 % is 6 octaves down. |
-| **F.Atk**  | 1 ms … 2 s     | Filter envelope attack time.                                     |
-| **F.Dec**  | 10 ms … 3 s    | Filter envelope decay time.                                      |
-| **F.Sus**  | 0 … 100 %      | Filter envelope level while the key is held.                     |
-| **F.Rel**  | 10 ms … 5 s    | Filter envelope release time.                                    |
+* **Two oscillators (A and B)** with five wavetables each: sine, triangle, saw,
+  square and bright saw. Each has Shape, Level, Pan, Octave and FM.
+* **Cross FM.** The FM knob of OSC A sets how much OSC B moves OSC A. The FM
+  knob of OSC B sets how much OSC A moves OSC B. Both can run at the same time.
+* **WAVE FX.** A menu under each wave display: Clean, Soft Clip, Fold, Asym,
+  Crush. These only change the picture of the wave. The sound does not change.
+* **3D wave displays.** The five wavetables sit in a glowing stack with depth.
+  The frame under the Shape knob is drawn bright in front.
+* **Unison.** Up to 8 copies per oscillator per voice, with detune and stereo
+  spread.
+* **16 voices**, with note stealing when all 16 are busy.
+* **Voice filter.** Low pass filter per voice, with Cutoff, Reso and an envelope
+  amount. A second ADSR moves the cutoff.
+* **MIX section.** Nine effects in one chain, in this order: Spectral Gate,
+  Filter, Phaser, Chorus, Distortion, EQ, Compressor, Delay, Reverb. Each effect
+  has a MIX knob (except the EQ). At 0 % the effect is off.
+* **Season themes.** Spring, Summer, Autumn and Winter. Pick one in the top bar.
+  All colours fade to the new theme, and the knobs get their own small season
+  mark. The choice is saved with the FL Studio project.
+* **Two pages.** The OSC button shows the oscillators, filter and envelopes.
+  The MIX button shows the effects cards.
+* All knobs are saved with the FL Studio project. Double-click a knob to reset
+  it to its default value.
 
-* 16 voices, with note stealing when all 16 are busy.
-* Every voice can run up to 8 oscillator copies for unison. Detune sets the
-  pitch spread and Spread sets the stereo width.
-* Each voice has its own low pass filter.
-* The filter envelope starts again with each note and moves the cutoff. A high
-  Env Amt with a short decay gives a plucked sound. Set Env Amt to 0 % and the
-  filter stays at the Cutoff knob.
-* The wavetable has mip levels, so high notes do not alias.
-* The window shows the current wavetable shape and has a keyboard for mouse
-  playing. FL Studio also sends MIDI notes to the plugin.
-* All knobs are saved with the FL Studio project.
+## Controls
+
+### OSC page
+
+| Group   | Knobs                                                     |
+| ------- | --------------------------------------------------------- |
+| OSC A   | SHAPE, LEVEL, PAN, OCT (octaves), FM                      |
+| OSC B   | SHAPE, LEVEL, PAN, OCT (octaves), FM                      |
+| VOICE FILTER | CUTOFF, RESO, ENV AMT                                |
+| AMP ENV | ATTACK, DECAY, SUSTAIN, RELEASE                           |
+| FILTER ENV | ATTACK, DECAY, SUSTAIN, RELEASE                        |
+| UNISON  | UNISON (1-8), DETUNE (cents), SPREAD (%)                  |
+| OUTPUT  | VOLUME (master level)                                     |
+
+### MIX page
+
+| Card            | Knobs                            | Extra              |
+| --------------- | -------------------------------- | ------------------ |
+| Spectral Gate   | THRESH, SMOOTH, MIX              |                    |
+| Filter          | CUTOFF, RESO, MIX                | 12 modes           |
+| Phaser          | RATE, DEPTH, MIX                 |                    |
+| Chorus          | RATE, DEPTH, MIX                 |                    |
+| Distortion      | DRIVE, TONE, MIX                 | 6 modes            |
+| EQ              | LOW, MID, HIGH                   | always on          |
+| Compressor      | THRESH, RATIO, MIX               | MULTI-BAND button  |
+| Delay           | TIME, FEEDBACK, MIX              |                    |
+| Reverb          | SIZE, DAMP, MIX                  |                    |
+
+Filter modes: LP12, LP24, HP12, HP24, BP12, BP24, Notch12, Notch24, Peak12,
+Peak24, AllPass12, AllPass24.
+
+Distortion modes: Soft, Hard, Fold, Asym, Crush, Downsample.
+
+The Compressor works on one band. Turn on MULTI-BAND to split the sound into
+three bands (below 200 Hz, 200 Hz to 2 kHz, above 2 kHz) and compress each band.
+
+The Spectral Gate has a short FFT delay (512 samples, about 11 ms at 48 kHz)
+while its MIX knob is above 0 %.
 
 ## 1. Download a ready build
 
@@ -100,15 +132,16 @@ Put a JUCE folder next to `CMakeLists.txt` to build offline with that copy.
 ## 4. How the code is arranged
 
 ```
-Source/SynthEngine.h / .cpp     sound engine: wavetables, voices, filter, envelopes
-Source/PluginProcessor.h/.cpp   plugin wrapper: knobs, MIDI, save and load
-Source/PluginEditor.h / .cpp    window: wave display, knobs, keyboard
+Source/SynthEngine.h / .cpp     sound engine: wavetables, two oscillators, FM, voices
+Source/MixEffects.h / .cpp      MIX section: the nine effects
+Source/PluginProcessor.h/.cpp   plugin wrapper: knobs, MIDI, effects chain, save and load
+Source/PluginEditor.h / .cpp    window: themes, pages, wave displays, knobs, keyboard
 ```
 
-The engine does not use any GUI code, so it can be tested alone.
-To change the sound, edit `Source/SynthEngine.cpp`. To add a knob, add a
-parameter in `createParameterLayout()`, add its ID to the arrays in
-`Source/PluginEditor.cpp`, and add one more `knob` slot.
+The engine and the effects do not use GUI code, so they can be tested alone.
+To change the sound, edit `Source/SynthEngine.cpp` or `Source/MixEffects.cpp`.
+To add a knob, add a parameter in `createParameterLayout()`, add its ID to the
+arrays in `Source/PluginEditor.cpp`, and add one more `knob` slot.
 
 Change `PRODUCT_NAME`, `PLUGIN_NAME` and the 4 letter codes in `CMakeLists.txt`
 before you share a build, so FL Studio does not mix it up with another plugin.
@@ -117,9 +150,10 @@ before you share a build, so FL Studio does not mix it up with another plugin.
 
 These are not in the plugin yet:
 
-* A second oscillator and a sub oscillator.
-* Built-in effects (drive, chorus, delay, reverb).
+* More wavetables and a wavetable import.
 * A preset browser.
+* A modulation matrix (LFOs and extra envelopes).
+* A second filter and more distortion models.
 
 ## License
 

@@ -48,6 +48,7 @@ juce_add_plugin(Wisp
 
 target_sources(Wisp PRIVATE
     Source/SynthEngine.cpp
+    Source/MixEffects.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
 

@@ -20,6 +20,10 @@ namespace
         }
     }
 
+    float wrapPhase (float phase) noexcept
+    {
+        return phase - std::floor (phase);
+    }
 }
 
 //==============================================================================
@@ -153,7 +157,11 @@ void WispVoice::updateUnison()
     // Keep the total level about the same as the unison count changes.
     unisonGain = std::sqrt (2.0f / (float) unisonCount);
 
-    float highest = (float) noteFrequency;
+    const double octaveA = std::pow (2.0, (double) params.octA);
+    const double octaveB = std::pow (2.0, (double) params.octB);
+
+    float highestA = (float) (noteFrequency * octaveA);
+    float highestB = (float) (noteFrequency * octaveB);
 
     for (int i = 0; i < unisonCount; ++i)
     {
@@ -162,10 +170,14 @@ void WispVoice::updateUnison()
                                  ? 0.0f
                                  : (float) i / (float) (unisonCount - 1) * 2.0f - 1.0f;
 
-        const double frequency = noteFrequency
-                                   * std::pow (2.0, (double) (position * params.detune) / 1200.0);
-        phaseDelta[i] = frequency / rate;
-        highest = juce::jmax (highest, (float) frequency);
+        const double ratio = std::pow (2.0, (double) (position * params.detune) / 1200.0);
+        const double frequencyA = noteFrequency * octaveA * ratio;
+        const double frequencyB = noteFrequency * octaveB * ratio;
+
+        deltaA[i] = frequencyA / rate;
+        deltaB[i] = frequencyB / rate;
+        highestA = juce::jmax (highestA, (float) frequencyA);
+        highestB = juce::jmax (highestB, (float) frequencyB);
 
         const float angle = (position * params.spread + 1.0f)
                               * 0.25f * juce::MathConstants<float>::pi;
@@ -173,8 +185,13 @@ void WispVoice::updateUnison()
         panR[i] = std::sin (angle);
     }
 
-    // The highest detuned copy must not alias.
-    mip = WavetableData::mipForFrequency (highest * 1.01f, rate);
+    // FM adds side bands, so use a darker table when FM is in use.
+    const int fmExtra = (params.fmA > 0.01f ? 1 : 0) + (params.fmB > 0.01f ? 1 : 0);
+
+    mipA = juce::jmin (WavetableData::numMips - 1,
+                       WavetableData::mipForFrequency (highestA * 1.01f, rate) + fmExtra);
+    mipB = juce::jmin (WavetableData::numMips - 1,
+                       WavetableData::mipForFrequency (highestB * 1.01f, rate) + fmExtra);
 }
 
 float WispVoice::cutoffForEnvelope (float envelope) const
@@ -216,7 +233,13 @@ void WispVoice::startNote (int midiNoteNumber, float velocity,
 
     // Stagger the copies, so a fresh note does not start as one loud spike.
     for (int i = 0; i < unisonCount; ++i)
-        phase[i] = (double) i / (double) unisonCount;
+    {
+        phaseA[i] = (double) i / (double) unisonCount;
+        phaseB[i] = (double) i / (double) unisonCount + 0.25;
+    }
+
+    lastA = 0.0f;
+    lastB = 0.0f;
 
     filterL.reset();
     filterR.reset();
@@ -251,7 +274,23 @@ void WispVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int sta
     float* left  = outputBuffer.getWritePointer (0, startSample);
     float* right = numChannels > 1 ? outputBuffer.getWritePointer (1, startSample) : nullptr;
 
-    const float framePosition = params.shape * (float) (WavetableData::numFrames - 1);
+    const float frameA = params.shapeA * (float) (WavetableData::numFrames - 1);
+    const float frameB = params.shapeB * (float) (WavetableData::numFrames - 1);
+
+    const float levelA = params.levelA;
+    const float levelB = params.levelB;
+
+    // Constant power pan for each oscillator.
+    const float angleA = (juce::jlimit (-1.0f, 1.0f, params.panA) * 0.5f + 0.5f)
+                           * 0.5f * juce::MathConstants<float>::pi;
+    const float angleB = (juce::jlimit (-1.0f, 1.0f, params.panB) * 0.5f + 0.5f)
+                           * 0.5f * juce::MathConstants<float>::pi;
+
+    const float panAL = std::cos (angleA), panAR = std::sin (angleA);
+    const float panBL = std::cos (angleB), panBR = std::sin (angleB);
+
+    const float fmDepthA = juce::jlimit (0.0f, 1.0f, params.fmA) * 4.0f;
+    const float fmDepthB = juce::jlimit (0.0f, 1.0f, params.fmB) * 4.0f;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -274,15 +313,31 @@ void WispVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int sta
 
         for (int u = 0; u < unisonCount; ++u)
         {
-            const float value = table.sample (mip, framePosition, (float) phase[u]) * gain;
+            // Cross FM. OSC B moves OSC A and OSC A moves OSC B. The phase
+            // offset is in cycles; 4 cycles at full depth is a bright sound.
+            const float a = table.sample (mipA, frameA, wrapPhase ((float) phaseA[u] + lastB * fmDepthA));
+            const float b = table.sample (mipB, frameB, wrapPhase ((float) phaseB[u] + lastA * fmDepthB));
 
-            rawL += value * panL[u];
-            rawR += value * panR[u];
+            lastA = a;
+            lastB = b;
 
-            phase[u] += phaseDelta[u];
-            if (phase[u] >= 1.0)
-                phase[u] -= 1.0;
+            const float mixL = a * levelA * panAL + b * levelB * panBL;
+            const float mixR = a * levelA * panAR + b * levelB * panBR;
+
+            rawL += mixL * panL[u];
+            rawR += mixR * panR[u];
+
+            phaseA[u] += deltaA[u];
+            if (phaseA[u] >= 1.0)
+                phaseA[u] -= 1.0;
+
+            phaseB[u] += deltaB[u];
+            if (phaseB[u] >= 1.0)
+                phaseB[u] -= 1.0;
         }
+
+        rawL *= gain;
+        rawR *= gain;
 
         if (right != nullptr)
         {
