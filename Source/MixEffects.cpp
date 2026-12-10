@@ -119,20 +119,31 @@ struct MixEffects::Impl
     // -------------------------------------------------------------------------
     // Spectral gate.
     juce::dsp::FFT fft { gateFftOrder };
+    // normalise must be false: a normalised Hann window has a peak of 2, and
+    // two of them would amplify the signal by 4. A plain Hann window sums to
+    // exactly 1 at 50% overlap, so the overlap-add below is unity gain.
     juce::dsp::WindowingFunction<float> window { (size_t) gateFftSize,
-                                                 juce::dsp::WindowingFunction<float>::hann };
-    std::vector<float> fftData = std::vector<float> ((size_t) gateFftSize * 2, 0.0f);
+                                                 juce::dsp::WindowingFunction<float>::hann,
+                                                 false };
+    static constexpr int gateBins = gateFftSize / 2;
+
+    // One spectrum per channel, so the gate can use a stereo linked gain.
+    std::array<std::vector<float>, 2> spectrum { std::vector<float> ((size_t) gateFftSize * 2, 0.0f),
+                                                 std::vector<float> ((size_t) gateFftSize * 2, 0.0f) };
     std::array<std::vector<float>, 2> history { std::vector<float> (gateHop, 0.0f),
                                                 std::vector<float> (gateHop, 0.0f) };
     std::array<std::vector<float>, 2> hopIn  { std::vector<float> (gateHop, 0.0f),
                                                std::vector<float> (gateHop, 0.0f) };
     std::array<std::vector<float>, 2> emitBuf { std::vector<float> (gateHop, 0.0f),
                                                 std::vector<float> (gateHop, 0.0f) };
-    std::array<std::vector<float>, 2> computeBuf { std::vector<float> (gateHop, 0.0f),
-                                                   std::vector<float> (gateHop, 0.0f) };
+    // Output accumulator. Each gated frame is added here in full, and two
+    // overlapping Hann frames sum to one.
+    std::array<std::vector<float>, 2> ola { std::vector<float> ((size_t) gateFftSize, 0.0f),
+                                            std::vector<float> ((size_t) gateFftSize, 0.0f) };
     std::array<std::vector<float>, 2> dryDelay { std::vector<float> (gateDelay, 0.0f),
                                                  std::vector<float> (gateDelay, 0.0f) };
-    std::array<float, gateFftSize / 2> gateGain {};
+    std::vector<float> gateGain = std::vector<float> ((size_t) gateBins, 0.0f);
+    std::vector<float> gateLevel = std::vector<float> ((size_t) gateBins, 0.0f);
 
     int hopCount = 0, emitPos = 0, dryPos = 0;
     bool hasEmit = false;
@@ -210,9 +221,10 @@ struct MixEffects::Impl
         for (auto& channel : history)  std::fill (channel.begin(), channel.end(), 0.0f);
         for (auto& channel : hopIn)    std::fill (channel.begin(), channel.end(), 0.0f);
         for (auto& channel : emitBuf)  std::fill (channel.begin(), channel.end(), 0.0f);
-        for (auto& channel : computeBuf) std::fill (channel.begin(), channel.end(), 0.0f);
+        for (auto& channel : ola)      std::fill (channel.begin(), channel.end(), 0.0f);
         for (auto& channel : dryDelay) std::fill (channel.begin(), channel.end(), 0.0f);
-        gateGain.fill (0.0f);
+        std::fill (gateGain.begin(), gateGain.end(), 0.0f);
+        std::fill (gateLevel.begin(), gateLevel.end(), 0.0f);
 
         hopCount = emitPos = dryPos = 0;
         hasEmit = false;
@@ -296,58 +308,102 @@ struct MixEffects::Impl
     //==========================================================================
     void processChunk (int numSamples)
     {
-        applyGate (numSamples);
-        applyFilter (numSamples);
-        applyPhaser (numSamples);
-        applyChorus (numSamples);
-        applyDistortion (numSamples);
-        applyEq (numSamples);
-        applyCompressor (numSamples);
-        applyDelay (numSamples);
-        applyReverb (numSamples);
+        for (int i = 0; i < FxRack::numTypes; ++i)
+        {
+            const int type = params.order[i];
+
+            if (type < 0 || type >= FxRack::numTypes || params.bypass[type])
+                continue;
+
+            switch (type)
+            {
+                case FxRack::gate:       applyGate (numSamples); break;
+                case FxRack::filter:     applyFilter (numSamples); break;
+                case FxRack::phaser:     applyPhaser (numSamples); break;
+                case FxRack::chorus:     applyChorus (numSamples); break;
+                case FxRack::distortion: applyDistortion (numSamples); break;
+                case FxRack::eq:         applyEq (numSamples); break;
+                case FxRack::compressor: applyCompressor (numSamples); break;
+                case FxRack::delay:      applyDelay (numSamples); break;
+                case FxRack::reverb:     applyReverb (numSamples); break;
+                default: break;
+            }
+        }
     }
 
     //==========================================================================
-    void computeGateHop (float threshold, float smoothCoefficient)
+    /** Amplitude of one FFT bin. A full scale sine reads about 1.0. */
+    static float binMagnitude (const std::vector<float>& data, int bin) noexcept
     {
-        const int bins = gateFftSize / 2;
+        const float re = data[(size_t) (2 * bin)];
+        const float im = data[(size_t) (2 * bin + 1)];
+        return std::sqrt (re * re + im * im) * 4.0f / (float) gateFftSize;
+    }
+
+    void computeGateHop (float thresholdDb, float release)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            auto& data = spectrum[(size_t) ch];
+            std::fill (data.begin(), data.end(), 0.0f);
+
+            for (int i = 0; i < gateHop; ++i)
+            {
+                data[(size_t) i] = history[(size_t) ch][(size_t) i];
+                data[(size_t) (gateHop + i)] = hopIn[(size_t) ch][(size_t) i];
+            }
+
+            window.multiplyWithWindowingTable (data.data(), (size_t) gateFftSize);
+            fft.performRealOnlyForwardTransform (data.data(), true);
+        }
+
+        for (int b = 0; b < gateBins; ++b)
+        {
+            // Link the channels: the louder side keeps the bin open.
+            const float magnitude = juce::jmax (binMagnitude (spectrum[0], b),
+                                                binMagnitude (spectrum[1], b));
+
+            // Hold the peak for a short time, so the gate does not chatter.
+            float& level = gateLevel[(size_t) b];
+            level = magnitude > level ? magnitude : level + release * (magnitude - level);
+
+            // Soft knee of 6 dB around the threshold.
+            const float levelDb = juce::Decibels::gainToDecibels (level, -100.0f);
+            const float target = juce::jlimit (0.0f, 1.0f,
+                                               (levelDb - thresholdDb + 3.0f) / 6.0f);
+
+            float& gain = gateGain[(size_t) b];
+            const float coefficient = target > gain ? 0.8f : release;
+            gain += coefficient * (target - gain);
+        }
 
         for (int ch = 0; ch < 2; ++ch)
         {
-            auto* data = fftData.data();
+            auto& data = spectrum[(size_t) ch];
 
-            for (int i = 0; i < gateHop; ++i)
+            for (int b = 0; b < gateBins; ++b)
             {
-                data[i] = history[(size_t) ch][(size_t) i];
-                data[gateHop + i] = hopIn[(size_t) ch][(size_t) i];
+                data[(size_t) (2 * b)] *= gateGain[(size_t) b];
+                data[(size_t) (2 * b + 1)] *= gateGain[(size_t) b];
             }
 
-            window.multiplyWithWindowingTable (data, (size_t) gateFftSize);
-            fft.performRealOnlyForwardTransform (data, true);
+            fft.performRealOnlyInverseTransform (data.data());
 
-            for (int b = 0; b < bins; ++b)
+            auto& acc = ola[(size_t) ch];
+
+            for (int i = 0; i < gateFftSize; ++i)
+                acc[(size_t) i] += data[(size_t) i];
+
+            // Take one hop out, then move the rest of the accumulator down.
+            for (int i = 0; i < gateHop; ++i)
             {
-                const float re = data[2 * b];
-                const float im = data[2 * b + 1];
-                const float magnitude = std::sqrt (re * re + im * im) * 2.0f / (float) gateFftSize;
-                const float target = magnitude > threshold ? 1.0f : 0.0f;
-
-                gateGain[(size_t) b] += smoothCoefficient * (target - gateGain[(size_t) b]);
-                data[2 * b] *= gateGain[(size_t) b];
-                data[2 * b + 1] *= gateGain[(size_t) b];
+                emitBuf[(size_t) ch][(size_t) i] = acc[(size_t) i];
+                acc[(size_t) i] = acc[(size_t) (i + gateHop)];
+                acc[(size_t) (i + gateHop)] = 0.0f;
             }
 
-            fft.performRealOnlyInverseTransform (data);
-            window.multiplyWithWindowingTable (data, (size_t) gateFftSize);
-
-            // Hann analysis window squared, 50% overlap: the sum is 1.5.
-            constexpr float normalise = 2.0f / 3.0f;
-
-            for (int i = 0; i < gateHop; ++i)
-                computeBuf[(size_t) ch][(size_t) i] = data[i] * normalise;
-
-            for (int i = 0; i < gateHop; ++i)
-                history[(size_t) ch][(size_t) i] = hopIn[(size_t) ch][(size_t) i];
+            std::copy (hopIn[(size_t) ch].begin(), hopIn[(size_t) ch].end(),
+                       history[(size_t) ch].begin());
         }
     }
 
@@ -356,9 +412,11 @@ struct MixEffects::Impl
         if (params.gateMix <= 0.0001f)
             return;
 
-        const float threshold = juce::Decibels::decibelsToGain (params.gateThresholdDb);
+        const float thresholdDb = juce::jlimit (-100.0f, 0.0f, params.gateThresholdDb);
         const float smooth = juce::jlimit (0.0f, 1.0f, params.gateSmooth);
-        const float coefficient = 0.5f - smooth * 0.48f;
+
+        // Per hop release. Low smooth closes fast, high smooth holds longer.
+        const float release = 0.5f - smooth * 0.45f;
         const float mix = juce::jlimit (0.0f, 1.0f, params.gateMix);
 
         for (int i = 0; i < numSamples; ++i)
@@ -385,8 +443,7 @@ struct MixEffects::Impl
 
             if (++hopCount >= gateHop)
             {
-                computeGateHop (threshold, coefficient);
-                emitBuf.swap (computeBuf);
+                computeGateHop (thresholdDb, release);
                 hasEmit = true;
                 hopCount = 0;
             }

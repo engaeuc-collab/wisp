@@ -6,7 +6,36 @@
 #include <memory>
 
 //==============================================================================
-/** Settings for the MIX section. All mix values are 0 .. 1. */
+/** The effects that can go into the FX rack.
+
+    The order in the rack is the order of processing. A different order gives a
+    different sound.
+*/
+namespace FxRack
+{
+    enum Type
+    {
+        gate = 0, filter, phaser, chorus, distortion, eq, compressor, delay, reverb,
+        numTypes
+    };
+
+    inline const char* name (int type) noexcept
+    {
+        static const char* names[] = { "Spectral Gate", "Filter", "Phaser", "Chorus",
+                                       "Distortion", "EQ", "Compressor", "Delay", "Reverb" };
+        return (type >= 0 && type < numTypes) ? names[type] : "";
+    }
+
+    inline const char* bypassParameter (int type) noexcept
+    {
+        static const char* ids[] = { "gate_on", "fxfilter_on", "phaser_on", "chorus_on",
+                                     "dist_on", "eq_on", "comp_on", "delay_on", "reverb_on" };
+        return (type >= 0 && type < numTypes) ? ids[type] : "";
+    }
+}
+
+//==============================================================================
+/** Settings for the FX section. All mix values are 0 .. 1. */
 struct FxParams
 {
     // Spectral gate.
@@ -56,17 +85,27 @@ struct FxParams
     float reverbSize = 0.5f;
     float reverbDamp = 0.5f;
     float reverbMix  = 0.0f;
+
+    // The rack. order[0] is the first effect in the chain. A value of -1 is an
+    // empty slot. bypass is indexed by effect type, not by slot.
+    int  order[FxRack::numTypes]  { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+    bool bypass[FxRack::numTypes] { false, false, false, false, false,
+                                    false, false, false, false };
 };
 
 //==============================================================================
 /** The post-synth effects chain.
 
-    Order: spectral gate, filter, phaser, chorus, distortion, EQ, compressor,
-    delay, reverb. Each effect has a dry/wet mix except the EQ.
+    The rack order decides the chain. Each effect has a dry/wet mix except the
+    EQ. A bypassed effect is skipped, so a bypassed spectral gate adds no
+    latency.
 
-    The spectral gate uses a 512 point FFT with 50% overlap. Its output lags
-    the input by two hops (512 samples), so the gate delays the dry path by the
-    same amount and the mix stays aligned.
+    The spectral gate uses a 512 point FFT with 50% overlap. It compares the
+    level of every frequency bin with the threshold and fades the bin in or out
+    with a soft knee. The bin level has a hold time, so the gate does not
+    chatter on short gaps. Its output lags the input by two hops (512 samples),
+    so the gate delays the dry path by the same amount and the mix stays
+    aligned.
 */
 class MixEffects
 {

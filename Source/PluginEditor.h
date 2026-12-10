@@ -3,6 +3,12 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include "MixEffects.h"
+#include "SynthEngine.h"
+
+#include <array>
+#include <functional>
+
 //==============================================================================
 class WispProcessor;
 
@@ -79,7 +85,7 @@ private:
 };
 
 //==============================================================================
-/** Flat page tab for the OSC / MIX pages. */
+/** Flat page tab for the OSC / FX pages. */
 class TabButton final : public juce::Button
 {
 public:
@@ -94,12 +100,137 @@ private:
 };
 
 //==============================================================================
-/** Wavetable picture with a display-only wave effect. */
+/** Small themed on/off switch. */
+class PowerButton final : public juce::Button
+{
+public:
+    PowerButton();
+
+    void paintButton (juce::Graphics&, bool isMouseOver, bool isMouseDown) override;
+
+    void setTheme (const Theme& newTheme) { theme = newTheme; repaint(); }
+
+private:
+    Theme theme;
+};
+
+/** Small X button that removes an effect. */
+class CloseButton final : public juce::Button
+{
+public:
+    CloseButton();
+
+    void paintButton (juce::Graphics&, bool isMouseOver, bool isMouseDown) override;
+
+    void setTheme (const Theme& newTheme) { theme = newTheme; repaint(); }
+
+private:
+    Theme theme;
+};
+
+/** The wide "+ ADD FX" bar at the top of the rack. A click opens the menu. */
+class AddEffectButton final : public juce::Button
+{
+public:
+    AddEffectButton();
+
+    void paintButton (juce::Graphics&, bool isMouseOver, bool isMouseDown) override;
+
+    void setTheme (const Theme& newTheme) { theme = newTheme; repaint(); }
+
+private:
+    Theme theme;
+};
+
+//==============================================================================
+/** One row of the FX rack: effect name, bypass and remove.
+
+    A click selects the effect. A drag moves the row up or down; the editor
+    shows a line where the row will land.
+*/
+class EffectRow final : public juce::Component
+{
+public:
+    EffectRow (int rowIndex, int effectType, const juce::String& effectName);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+    void setTheme (const Theme&);
+    void setSelected (bool isSelected);
+    void setDragging (bool isDragging);
+    void setRowIndex (int newIndex) { index = newIndex; }
+
+    int getEffectType() const noexcept { return type; }
+
+    static constexpr int rowHeight = 30;
+
+    PowerButton bypassButton;
+    CloseButton removeButton;
+
+    std::function<void(int)> onSelect;
+    std::function<void(int, float)> onDragTo;
+    std::function<void(int)> onDrop;
+    std::function<void(int)> onRemove;
+
+private:
+    int index = 0, type = 0;
+    juce::String effectName;
+    Theme theme;
+    bool selected = false, dragging = false;
+    float dragStartY = 0.0f;
+    bool dragMoved = false;
+};
+
+//==============================================================================
+/** Thin line that shows where a dragged effect will land. */
+class DropMarker final : public juce::Component
+{
+public:
+    void paint (juce::Graphics&) override;
+
+    void setTheme (const Theme& newTheme) { colour = newTheme.accent; repaint(); }
+
+private:
+    juce::Colour colour { 0xffa8d08d };
+};
+
+//==============================================================================
+/** Background of the FX page: the rack panel and the effect detail panel. */
+class FxChrome final : public juce::Component
+{
+public:
+    void paint (juce::Graphics&) override;
+
+    void setTheme (const Theme& newTheme);
+    void setFrames (juce::Rectangle<int> rackFrame, juce::Rectangle<int> detailFrame);
+    void setTitle (juce::String newTitle);
+
+    static constexpr int rackHeaderHeight = 30;
+    static constexpr int detailHeaderHeight = 34;
+
+private:
+    Theme theme;
+    juce::Rectangle<int> rack, detail;
+    juce::String title;
+};
+
+//==============================================================================
+/** Wavetable picture with a display-only wave effect.
+
+    The picture moves all the time: the wave flows, the glow pulses, the depth
+    frames breathe and light rings turn behind the wave.
+*/
 class WaveDisplay final : public juce::Component,
                           private juce::Timer
 {
 public:
-    WaveDisplay (WispProcessor&, const char* shapeParamId, const char* waveFxParamId);
+    WaveDisplay (WispProcessor&, const char* shapeParamId, const char* waveFxParamId,
+                 const char* onParamId);
 
     void paint (juce::Graphics&) override;
 
@@ -111,13 +242,13 @@ private:
     WispProcessor& processor;
     const char* shapeId;
     const char* fxId;
+    const char* onId;
     Theme theme;
-    float lastShape = -1.0f;
-    int lastFx = -1;
+    double animation = 0.0;
 };
 
 //==============================================================================
-/** Small low pass curve for the voice filter panel. */
+/** Curve of the voice filter. Click it to pick another filter shape. */
 class FilterDisplay final : public juce::Component,
                             private juce::Timer
 {
@@ -125,8 +256,12 @@ public:
     explicit FilterDisplay (WispProcessor&);
 
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
 
     void setTheme (const Theme& newTheme) { theme = newTheme; repaint(); }
+
+    /** Called when the user clicks the curve. */
+    std::function<void()> onSelectMode;
 
 private:
     void timerCallback() override;
@@ -134,6 +269,39 @@ private:
     WispProcessor& processor;
     Theme theme;
     float lastCutoff = -1.0f, lastResonance = -1.0f;
+    int lastMode = -1, lastOn = -1;
+};
+
+//==============================================================================
+/** The LFO curve. Double click to add a point, double click a point to remove
+    it. Drag a point to move it. */
+class LfoDisplay final : public juce::Component,
+                         private juce::Timer
+{
+public:
+    explicit LfoDisplay (WispProcessor&);
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+
+    void setTheme (const Theme& newTheme) { theme = newTheme; repaint(); }
+
+private:
+    void timerCallback() override;
+    juce::Rectangle<float> curveArea() const;
+    juce::Point<float> pointPosition (const LfoPoint&) const;
+    int findPoint (juce::Point<float>) const;
+    void storeShape();
+
+    WispProcessor& processor;
+    Theme theme;
+    LfoShape shape;
+    int dragIndex = -1;
+    int lastVersion = -1;
+    float lastPhase = -1.0f;
 };
 
 //==============================================================================
@@ -148,21 +316,40 @@ public:
     void resized() override;
 
 private:
-    enum class Page { osc, mix };
+    enum class Page { osc, fx };
 
     void setupKnob (int index, juce::Component& parent);
     void placeKnobRow (juce::Rectangle<int> area, int firstKnob, int count, int knobSize);
 
     void showPage (Page page);
     void layoutOscPage (juce::Rectangle<int> area);
-    void layoutMixPage (juce::Rectangle<int> area);
+    void layoutFxPage (juce::Rectangle<int> area);
+    void updateLfoControls();
+
+    // The FX rack.
+    void readChainFromParams();
+    void writeChainToParams();
+    bool chainContains (int type) const;
+    void rebuildRows();
+    void layoutRows();
+    void scheduleRebuild();
+    void selectEffect (int type);
+    void updateDetail();
+    void showAddMenu();
+    void addEffect (int type);
+    void removeEffect (int index);
+    void moveChain (int from, int to);
+    void dragOver (int from, float screenY);
+    void finishDrag (int from);
 
     void setThemeIndex (int index, bool animate);
     void applyTheme (const Theme& theme);
     void timerCallback() override;
 
-    static constexpr int numKnobs = 52;
+    static constexpr int numKnobs = 49;
+    static constexpr int firstFxKnob = 22;   // FX knobs follow the OSC page ones
     static constexpr int numThemes = 4;
+    static constexpr int maxRack = FxRack::numTypes;
 
     WispProcessor& processor;
     WispLookAndFeel lookAndFeel;
@@ -176,10 +363,10 @@ private:
 
     juce::Label brand, seasonLabel;
     TabButton oscTab { "OSC" };
-    TabButton mixTab { "MIX" };
+    TabButton fxTab { "FX" };
     juce::ComboBox themeBox;
 
-    juce::Component oscPage, mixPage;
+    juce::Component oscPage, fxPage;
 
     WaveDisplay waveA, waveB;
     FilterDisplay filterDisplay;
@@ -189,28 +376,45 @@ private:
 
     SectionPanel oscAPanel { "OSC A", "B > A FM" };
     SectionPanel oscBPanel { "OSC B", "A > B FM" };
-    SectionPanel filterPanel { "VOICE FILTER", "LOW PASS" };
+    SectionPanel filterPanel { "FILTER", "" };
     SectionPanel ampPanel { "AMP ENV", "ADSR" };
-    SectionPanel filterEnvPanel { "FILTER ENV", "ADSR" };
+    SectionPanel lfoPanel { "LFO", "" };
     SectionPanel unisonPanel { "UNISON", "VOICES" };
     SectionPanel outPanel { "OUTPUT", "MASTER" };
 
-    SectionPanel gateCard { "SPECTRAL GATE" };
-    SectionPanel filterCard { "FILTER" };
-    SectionPanel phaserCard { "PHASER" };
-    SectionPanel chorusCard { "CHORUS" };
-    SectionPanel distCard { "DISTORTION" };
-    SectionPanel eqCard { "EQ" };
-    SectionPanel compCard { "COMPRESSOR" };
-    SectionPanel delayCard { "DELAY" };
-    SectionPanel reverbCard { "REVERB" };
+    // FX page.
+    FxChrome fxChrome;
+    AddEffectButton addEffectButton;
+    DropMarker dropMarker;
+    std::array<std::unique_ptr<EffectRow>, maxRack> rows;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,
+               maxRack> rowBypassAttach;
 
-    juce::ComboBox waveFxA, waveFxB, filterModeBox, distModeBox;
+    int chain[maxRack] {};
+    int chainLength = 0;
+    int selectedType = -1;
+    int dragFrom = -1, dropTarget = -1;
+    bool rebuildPending = false;
+
+    juce::Rectangle<int> fxListFrame, fxDetailFrame;
+
+    juce::ComboBox waveFxA, waveFxB, filterModeBox, distModeBox, filterTypeBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        waveFxAAttach, waveFxBAttach, filterModeAttach, distModeAttach;
+        waveFxAAttach, waveFxBAttach, filterModeAttach, distModeAttach, filterTypeAttach;
+
+    LfoDisplay lfoDisplay;
+    juce::ComboBox lfoModeBox, lfoDivBox, lfoFeelBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
+        lfoModeAttach, lfoDivAttach, lfoFeelAttach;
+    juce::ToggleButton lfoSyncButton { "BPM SYNC" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lfoSyncAttach;
 
     juce::ToggleButton multiBandButton { "MULTI-BAND" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> multiBandAttach;
+
+    PowerButton oscAOn, oscBOn, voiceFilterOn;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
+        oscAOnAttach, oscBOnAttach, voiceFilterOnAttach;
 
     juce::Label waveFxLabelA, waveFxLabelB;
     KnobWithLabel knobs[numKnobs];

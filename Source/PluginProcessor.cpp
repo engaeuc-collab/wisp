@@ -64,6 +64,17 @@ namespace
             [] (float value, int) { return juce::String (value, 2) + " Hz"; });
     }
 
+    juce::AudioParameterFloatAttributes lfoRateAttribute()
+    {
+        return juce::AudioParameterFloatAttributes().withStringFromValueFunction (
+            [] (float value, int)
+            {
+                if (value < 1.0f)  return juce::String (value, 4) + " Hz";
+                if (value < 10.0f) return juce::String (value, 2) + " Hz";
+                return juce::String (value, 1) + " Hz";
+            });
+    }
+
     using FloatParam = juce::AudioParameterFloat;
     using IntParam   = juce::AudioParameterInt;
     using ChoiceParam = juce::AudioParameterChoice;
@@ -73,6 +84,57 @@ namespace
                                             "Notch12", "Notch24", "Peak12", "Peak24",
                                             "AllPass12", "AllPass24" };
     const juce::StringArray distModes     { "Soft", "Hard", "Fold", "Asym", "Crush", "Downsample" };
+    const juce::StringArray voiceFilterModes { "Low Pass", "Band Pass", "Comb", "High Pass",
+                                               "High Notch", "Band Notch" };
+
+    const juce::StringArray lfoDivisions { "32 bars", "16 bars", "8 bars", "4 bars", "2 bars",
+                                           "1 bar", "1/2", "1/4", "1/8", "1/16", "1/25" };
+
+    // Length of one LFO cycle in bars, for each division above.
+    const float lfoDivisionBars[] { 32.0f, 16.0f, 8.0f, 4.0f, 2.0f, 1.0f, 0.5f, 0.25f,
+                                    0.125f, 0.0625f, 0.04f };
+
+    const juce::StringArray lfoFeels { "Straight", "Triplet", "Dotted" };
+    const juce::StringArray lfoModes { "Free", "Retrigger", "Envelope" };
+
+    juce::String lfoShapeToString (const LfoShape& shape)
+    {
+        juce::String text;
+
+        for (int i = 0; i < shape.count; ++i)
+            text << (i > 0 ? ";" : "")
+                 << juce::String (shape.points[i].x, 4) << ","
+                 << juce::String (shape.points[i].y, 4);
+
+        return text;
+    }
+
+    bool lfoShapeFromString (const juce::String& text, LfoShape& shape)
+    {
+        if (text.isEmpty())
+            return false;
+
+        LfoShape loaded;
+        loaded.count = 0;
+
+        for (const auto& pair : juce::StringArray::fromTokens (text, ";", ""))
+        {
+            const auto numbers = juce::StringArray::fromTokens (pair, ",", "");
+
+            if (numbers.size() != 2 || loaded.count >= LfoShape::maxPoints)
+                continue;
+
+            loaded.points[loaded.count++] = { numbers[0].getFloatValue(),
+                                              numbers[1].getFloatValue() };
+        }
+
+        if (loaded.count < 2)
+            return false;
+
+        loaded.sanitise();
+        shape = loaded;
+        return true;
+    }
 }
 
 //==============================================================================
@@ -108,6 +170,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
         juce::ParameterID { "a_fm", 1 }, "FM A",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
 
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "a_on", 1 }, "OSC A On", true));
+
     layout.add (std::make_unique<ChoiceParam> (
         juce::ParameterID { "a_wavefx", 1 }, "Wave FX A", waveFxNames, 0));
 
@@ -132,6 +197,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
         juce::ParameterID { "b_fm", 1 }, "FM B",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
 
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "b_on", 1 }, "OSC B On", true));
+
     layout.add (std::make_unique<ChoiceParam> (
         juce::ParameterID { "b_wavefx", 1 }, "Wave FX B", waveFxNames, 0));
 
@@ -144,8 +212,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
         juce::ParameterID { "resonance", 1 }, "Resonance",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 10.0f, percentAttribute()));
 
+    layout.add (std::make_unique<ChoiceParam> (
+        juce::ParameterID { "filter_mode", 1 }, "Filter Shape", voiceFilterModes, 0));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "filter_on", 1 }, "Filter On", true));
+
     layout.add (std::make_unique<FloatParam> (
-        juce::ParameterID { "filterAmount", 1 }, "Filter Env Amount",
+        juce::ParameterID { "filterAmount", 1 }, "LFO Amount",
         juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
 
     layout.add (std::make_unique<FloatParam> (
@@ -164,21 +238,22 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
         juce::ParameterID { "release", 1 }, "Release",
         juce::NormalisableRange<float> (10.0f, 5000.0f, 0.0f, 0.35f), 400.0f, millisecondsAttribute()));
 
+    // ---- LFO ----------------------------------------------------------------
     layout.add (std::make_unique<FloatParam> (
-        juce::ParameterID { "filterAttack", 1 }, "Filter Attack",
-        juce::NormalisableRange<float> (1.0f, 2000.0f, 0.0f, 0.35f), 10.0f, millisecondsAttribute()));
+        juce::ParameterID { "lfo_rate", 1 }, "LFO Rate",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 0.0f, 3.0f), 6.2f, lfoRateAttribute()));
 
-    layout.add (std::make_unique<FloatParam> (
-        juce::ParameterID { "filterDecay", 1 }, "Filter Decay",
-        juce::NormalisableRange<float> (10.0f, 3000.0f, 0.0f, 0.35f), 300.0f, millisecondsAttribute()));
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "lfo_sync", 1 }, "LFO BPM Sync", true));
 
-    layout.add (std::make_unique<FloatParam> (
-        juce::ParameterID { "filterSustain", 1 }, "Filter Sustain",
-        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+    layout.add (std::make_unique<ChoiceParam> (
+        juce::ParameterID { "lfo_div", 1 }, "LFO Division", lfoDivisions, 7));
 
-    layout.add (std::make_unique<FloatParam> (
-        juce::ParameterID { "filterRelease", 1 }, "Filter Release",
-        juce::NormalisableRange<float> (10.0f, 5000.0f, 0.0f, 0.35f), 400.0f, millisecondsAttribute()));
+    layout.add (std::make_unique<ChoiceParam> (
+        juce::ParameterID { "lfo_feel", 1 }, "LFO Feel", lfoFeels, 0));
+
+    layout.add (std::make_unique<ChoiceParam> (
+        juce::ParameterID { "lfo_mode", 1 }, "LFO Mode", lfoModes, 0));
 
     // ---- Unison, output ------------------------------------------------------
     layout.add (std::make_unique<IntParam> (
@@ -226,6 +301,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
     layout.add (std::make_unique<FloatParam> (
         juce::ParameterID { "fxfilter_mix", 1 }, "Filter Mix",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "fxfilter_on", 1 }, "Filter Section On", true));
 
     // ---- MIX: phaser ---------------------------------------------------------
     layout.add (std::make_unique<FloatParam> (
@@ -326,6 +404,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
         juce::ParameterID { "reverb_mix", 1 }, "Reverb Mix",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
 
+    // ---- FX rack ------------------------------------------------------------
+    // Slot 0 is the first effect in the chain. A value of 0 is an empty slot.
+    // The value is the effect type plus one.
+    for (int i = 0; i < FxRack::numTypes; ++i)
+        layout.add (std::make_unique<IntParam> (
+            juce::ParameterID { "fx_slot" + juce::String (i), 1 },
+            "FX Slot " + juce::String (i + 1), 0, FxRack::numTypes, 0));
+
+    // Bypass for each effect. fxfilter_on already exists above.
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "gate_on", 1 }, "Spectral Gate On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "phaser_on", 1 }, "Phaser On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "chorus_on", 1 }, "Chorus On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "dist_on", 1 }, "Distortion On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "eq_on", 1 }, "EQ On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "comp_on", 1 }, "Compressor On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "delay_on", 1 }, "Delay On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "reverb_on", 1 }, "Reverb On", true));
+
     return layout;
 }
 
@@ -334,12 +445,14 @@ SynthParams WispProcessor::readSynthParams() const
 {
     SynthParams p;
 
+    p.aOn = apvts.getRawParameterValue ("a_on")->load() > 0.5f;
     p.shapeA = apvts.getRawParameterValue ("a_shape")->load() * 0.01f;
     p.levelA = apvts.getRawParameterValue ("a_level")->load() * 0.01f;
     p.panA   = apvts.getRawParameterValue ("a_pan")->load() * 0.01f;
     p.octA   = apvts.getRawParameterValue ("a_oct")->load();
     p.fmA    = apvts.getRawParameterValue ("a_fm")->load() * 0.01f;
 
+    p.bOn = apvts.getRawParameterValue ("b_on")->load() > 0.5f;
     p.shapeB = apvts.getRawParameterValue ("b_shape")->load() * 0.01f;
     p.levelB = apvts.getRawParameterValue ("b_level")->load() * 0.01f;
     p.panB   = apvts.getRawParameterValue ("b_pan")->load() * 0.01f;
@@ -348,16 +461,41 @@ SynthParams WispProcessor::readSynthParams() const
 
     p.cutoff    = apvts.getRawParameterValue ("cutoff")->load();
     p.resonance = 0.05f + apvts.getRawParameterValue ("resonance")->load() * 0.009f;
+    p.filterMode = (int) apvts.getRawParameterValue ("filter_mode")->load();
+    p.filterOn   = apvts.getRawParameterValue ("filter_on")->load() > 0.5f;
     p.attack    = apvts.getRawParameterValue ("attack")->load() * 0.001f;
     p.decay     = apvts.getRawParameterValue ("decay")->load() * 0.001f;
     p.sustain   = apvts.getRawParameterValue ("sustain")->load() * 0.01f;
     p.release   = apvts.getRawParameterValue ("release")->load() * 0.001f;
 
-    p.filterAmount  = apvts.getRawParameterValue ("filterAmount")->load() * 0.01f;
-    p.filterAttack  = apvts.getRawParameterValue ("filterAttack")->load() * 0.001f;
-    p.filterDecay   = apvts.getRawParameterValue ("filterDecay")->load() * 0.001f;
-    p.filterSustain = apvts.getRawParameterValue ("filterSustain")->load() * 0.01f;
-    p.filterRelease = apvts.getRawParameterValue ("filterRelease")->load() * 0.001f;
+    p.filterAmount = apvts.getRawParameterValue ("filterAmount")->load() * 0.01f;
+
+    // The rate knob holds Hz, or a note division when BPM sync is on.
+    if (apvts.getRawParameterValue ("lfo_sync")->load() > 0.5f)
+    {
+        const int div  = juce::jlimit (0, 10, (int) apvts.getRawParameterValue ("lfo_div")->load());
+        const int feel = (int) apvts.getRawParameterValue ("lfo_feel")->load();
+
+        float periodBars = lfoDivisionBars[div];
+
+        if (feel == 1)       periodBars *= 2.0f / 3.0f;   // triplet: shorter
+        else if (feel == 2)  periodBars *= 1.5f;          // dotted: longer
+
+        // A bar is four beats, so there are bpm / 240 bars per second.
+        const double bpm = juce::jlimit (20.0, 300.0, hostBpm.load());
+        p.lfoHz = (float) ((bpm / 240.0) / periodBars);
+    }
+    else
+    {
+        p.lfoHz = apvts.getRawParameterValue ("lfo_rate")->load();
+    }
+
+    p.lfoMode = (int) apvts.getRawParameterValue ("lfo_mode")->load();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (shapeLock);
+        p.lfo = lfoShape;
+    }
 
     p.unison = (int) apvts.getRawParameterValue ("unison")->load();
     p.detune = apvts.getRawParameterValue ("detune")->load();
@@ -408,6 +546,16 @@ FxParams WispProcessor::readFxParams() const
     fx.reverbSize = apvts.getRawParameterValue ("reverb_size")->load() * 0.01f;
     fx.reverbDamp = apvts.getRawParameterValue ("reverb_damp")->load() * 0.01f;
     fx.reverbMix  = apvts.getRawParameterValue ("reverb_mix")->load() * 0.01f;
+
+    // The rack order and the bypass switches.
+    for (int i = 0; i < FxRack::numTypes; ++i)
+    {
+        const auto* slot = apvts.getRawParameterValue ("fx_slot" + juce::String (i));
+        fx.order[i] = slot != nullptr ? (int) slot->load() - 1 : -1;
+    }
+
+    for (int i = 0; i < FxRack::numTypes; ++i)
+        fx.bypass[i] = apvts.getRawParameterValue (FxRack::bypassParameter (i))->load() > 0.5f;
 
     return fx;
 }
@@ -475,8 +623,15 @@ void WispProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     // Keys pressed in the plugin window arrive through the keyboard state.
     keyboardState.processNextMidiBuffer (midiMessages, 0, numSamples, true);
 
+    if (auto* head = getPlayHead())
+        if (const auto position = head->getPosition())
+            if (const auto bpm = position->getBpm())
+                hostBpm.store (*bpm);
+
     engine.setParams (readSynthParams());
     engine.process (buffer, midiMessages);
+
+    lfoPhase.store ((float) engine.getLfoPhase());
 
     effects.setParams (readFxParams());
     effects.process (buffer);
@@ -502,6 +657,9 @@ juce::AudioProcessorEditor* WispProcessor::createEditor()
 //==============================================================================
 void WispProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
+    // The curve has no parameter IDs, so it travels as a state property.
+    apvts.state.setProperty ("lfoShape", lfoShapeToString (getLfoShape()), nullptr);
+
     if (auto state = apvts.copyState().createXml())
         copyXmlToBinary (*state, destData);
 }
@@ -510,8 +668,47 @@ void WispProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     std::unique_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes));
 
-    if (xml != nullptr && xml->hasTagName (apvts.state.getType()))
-        apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return;
+
+    // Projects from before the FX rack have no chain. Give them the full chain
+    // in the old order, so their effects keep working.
+    bool hasRack = false;
+
+    for (auto* child : xml->getChildIterator())
+        if (child->hasTagName ("PARAM") && child->getStringAttribute ("id") == "fx_slot0")
+            hasRack = true;
+
+    apvts.replaceState (juce::ValueTree::fromXml (*xml));
+
+    if (! hasRack)
+        for (int i = 0; i < FxRack::numTypes; ++i)
+            if (auto* param = apvts.getParameter ("fx_slot" + juce::String (i)))
+                param->setValueNotifyingHost (param->convertTo0to1 ((float) (i + 1)));
+
+    LfoShape loaded;
+    if (lfoShapeFromString (apvts.state.getProperty ("lfoShape").toString(), loaded))
+        setLfoShape (loaded);
+}
+
+//==============================================================================
+LfoShape WispProcessor::getLfoShape() const
+{
+    const juce::SpinLock::ScopedLockType lock (shapeLock);
+    return lfoShape;
+}
+
+void WispProcessor::setLfoShape (const LfoShape& shape)
+{
+    auto copy = shape;
+    copy.sanitise();
+
+    {
+        const juce::SpinLock::ScopedLockType lock (shapeLock);
+        lfoShape = copy;
+    }
+
+    shapeVersion.fetch_add (1);
 }
 
 //==============================================================================

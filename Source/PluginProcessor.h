@@ -8,9 +8,10 @@
 //==============================================================================
 /** Wisp - a small 16 voice wavetable synth.
 
-    Two wavetable oscillators with cross FM feed one low pass filter and an
-    ADSR. A second ADSR moves the filter cutoff. The MIX section adds nine
-    effects after the voices.
+    Two wavetable oscillators with cross FM feed one filter and an ADSR. The
+    filter has six shapes and can be switched off. A drawn LFO moves the
+    filter cutoff. The FX rack adds up to nine effects after the voices, in
+    the order you choose.
 */
 class WispProcessor final : public juce::AudioProcessor
 {
@@ -51,6 +52,16 @@ public:
     //==========================================================================
     const WavetableData& getWavetable() const noexcept { return engine.getWavetable(); }
 
+    //==========================================================================
+    /** The LFO curve is not a parameter: it is saved in the plugin state and
+        shared with the editor through these calls. */
+    LfoShape getLfoShape() const;
+    void setLfoShape (const LfoShape& shape);
+    int getLfoShapeVersion() const noexcept { return shapeVersion.load(); }
+
+    /** Phase of the free running LFO, for the display. */
+    float getLfoPhase() const noexcept { return lfoPhase.load(); }
+
     juce::AudioProcessorValueTreeState apvts;
     juce::MidiKeyboardState keyboardState;
 
@@ -65,6 +76,12 @@ private:
     SynthEngine engine;
     MixEffects effects;
     juce::SmoothedValue<float> masterGain;
+
+    mutable juce::SpinLock shapeLock;
+    LfoShape lfoShape;
+    std::atomic<int> shapeVersion { 0 };
+    std::atomic<float> lfoPhase { 0.0f };
+    std::atomic<double> hostBpm { 120.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WispProcessor)
 };
