@@ -224,3 +224,9 @@ void WispProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (xml != nullptr && xml->hasTagName (apvts.state.getType()))
         apvts.replaceState (juce::ValueTree::fromXml (*xml));
 }
+//==============================================================================
+// The VST3 and Standalone wrappers call this to make the plugin.
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new WispProcessor();
+}
