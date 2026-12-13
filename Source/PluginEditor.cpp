@@ -7,13 +7,15 @@
 namespace
 {
     const char* knobIds[] = {
-        "a_shape", "a_level", "a_pan", "a_oct", "a_fm",
-        "b_shape", "b_level", "b_pan", "b_oct", "b_fm",
-        "cutoff", "resonance", "filterAmount",
+        "a_shape", "a_level", "a_pan", "a_oct", "a_fine", "a_fm",
+        "b_shape", "b_level", "b_pan", "b_oct", "b_fine", "b_fm",
+        "c_shape", "c_level", "c_pan", "c_oct", "c_fine",
+        "cutoff", "resonance", "filterAmount", "filter_drive", "filter_key",
         "attack", "decay", "sustain", "release",
         "lfo_rate",
         "unison", "detune", "spread",
-        "volume",
+        "sub_level", "noise_level", "glide", "volume",
+        "arp_octaves", "arp_gate", "arp_swing",
         "gate_thresh", "gate_smooth", "gate_mix",
         "fxfilter_cutoff", "fxfilter_reso", "fxfilter_mix",
         "phaser_rate", "phaser_depth", "phaser_mix",
@@ -22,17 +24,22 @@ namespace
         "eq_low", "eq_mid", "eq_high",
         "comp_thresh", "comp_ratio", "comp_mix",
         "delay_time", "delay_feedback", "delay_mix",
-        "reverb_size", "reverb_damp", "reverb_mix"
+        "reverb_size", "reverb_damp", "reverb_mix",
+        "flanger_rate", "flanger_depth", "flanger_mix",
+        "crush_bits", "crush_rate", "crush_mix",
+        "hyper_width", "hyper_rate", "hyper_mix"
     };
 
     const char* knobNames[] = {
-        "SHAPE", "LEVEL", "PAN", "OCT", "FM",
-        "SHAPE", "LEVEL", "PAN", "OCT", "FM",
-        "CUTOFF", "RESO", "LFO AMT",
+        "SHAPE", "LEVEL", "PAN", "OCT", "FINE", "FM",
+        "SHAPE", "LEVEL", "PAN", "OCT", "FINE", "FM",
+        "SHAPE", "LEVEL", "PAN", "OCT", "FINE",
+        "CUTOFF", "RESO", "LFO AMT", "DRIVE", "KEY",
         "ATTACK", "DECAY", "SUSTAIN", "RELEASE",
         "RATE",
         "UNISON", "DETUNE", "SPREAD",
-        "VOLUME",
+        "SUB", "NOISE", "GLIDE", "VOLUME",
+        "OCTAVES", "GATE", "SWING",
         "THRESH", "SMOOTH", "MIX",
         "CUTOFF", "RESO", "MIX",
         "RATE", "DEPTH", "MIX",
@@ -41,7 +48,10 @@ namespace
         "LOW", "MID", "HIGH",
         "THRESH", "RATIO", "MIX",
         "TIME", "FEEDBACK", "MIX",
-        "SIZE", "DAMP", "MIX"
+        "SIZE", "DAMP", "MIX",
+        "RATE", "DEPTH", "MIX",
+        "BITS", "RATE", "MIX",
+        "WIDTH", "RATE", "MIX"
     };
 
     juce::Font labelFont (float height, float kerning = 0.12f, bool bold = true)
@@ -759,10 +769,15 @@ void WaveDisplay::paint (juce::Graphics& g)
     if (shapeValue == nullptr || fxValue == nullptr)
         return;
 
+    const auto table = processor.getWavetable();
+
+    if (table == nullptr)
+        return;
+
+    const int frameCount = table->getNumFrames();
     const float shape = shapeValue->load() * 0.01f;
-    const float framePosition = shape * (float) (WavetableData::numFrames - 1);
+    const float framePosition = shape * (float) (frameCount - 1);
     const int fx = (int) fxValue->load();
-    const auto& table = processor.getWavetable();
     const auto* onValue = processor.apvts.getRawParameterValue (onId);
     const bool oscOn = onValue == nullptr || onValue->load() > 0.5f;
 
@@ -816,10 +831,11 @@ void WaveDisplay::paint (juce::Graphics& g)
         g.fillRect (grid.getX() + 16.0f, y, grid.getWidth() - 32.0f, 1.0f);
     }
 
-    constexpr int slices = WavetableData::numFrames;
+    const int slices = frameCount;
     constexpr int steps = 240;
 
-    float cx[slices], cy[slices], halfW[slices], halfH[slices];
+    float cx[WavetableData::maxFrames], cy[WavetableData::maxFrames];
+    float halfW[WavetableData::maxFrames], halfH[WavetableData::maxFrames];
 
     // Far frames are smaller and sit higher, like a tilted stack.
     // Far frames are smaller and sit higher, like a tilted stack. They also
@@ -845,7 +861,7 @@ void WaveDisplay::paint (juce::Graphics& g)
         {
             const float raw = (float) i / (float) steps + scroll;
             const float phase = raw - std::floor (raw);
-            const float value = applyDisplayFx (table.displaySample (frame, phase), fx);
+            const float value = applyDisplayFx (table->displaySample (frame, phase), fx);
             const float x = cx[index] - halfW[index] + phase * halfW[index] * 2.0f;
             const float y = cy[index] - value * halfH[index];
 
@@ -881,8 +897,8 @@ void WaveDisplay::paint (juce::Graphics& g)
         for (int k = 1; k < 16; ++k)
         {
             const float phase = (float) k / 16.0f;
-            const float a = applyDisplayFx (table.displaySample ((float) i, phase), fx);
-            const float b = applyDisplayFx (table.displaySample ((float) i + 1, phase), fx);
+            const float a = applyDisplayFx (table->displaySample ((float) i, phase), fx);
+            const float b = applyDisplayFx (table->displaySample ((float) i + 1, phase), fx);
 
             g.drawLine (cx[i] - halfW[i] + phase * halfW[i] * 2.0f, cy[i] - a * halfH[i],
                         cx[i + 1] - halfW[i + 1] + phase * halfW[i + 1] * 2.0f,
@@ -905,7 +921,7 @@ void WaveDisplay::paint (juce::Graphics& g)
     {
         const float raw = (float) i / (float) steps + time * 0.06f;
         const float phase = raw - std::floor (raw);
-        const float value = applyDisplayFx (table.displaySample (framePosition, phase), fx);
+        const float value = applyDisplayFx (table->displaySample (framePosition, phase), fx);
         const float x = centreX - frontHalfW + phase * frontHalfW * 2.0f;
         const float y = frontY - value * frontHalfH;
 
@@ -949,12 +965,18 @@ void WaveDisplay::paint (juce::Graphics& g)
     g.setColour (theme.border);
     g.drawRoundedRectangle (area.reduced (0.5f), 4.0f, 1.0f);
 
-    const auto percent = juce::roundToInt (framePosition / (float) (WavetableData::numFrames - 1) * 100.0f);
+    const auto percent = juce::roundToInt (framePosition / (float) juce::jmax (1, frameCount - 1)
+                                             * 100.0f);
     g.setColour (theme.dimText);
     g.setFont (labelFont (8.5f, 0.10f, false));
     g.drawText ("WT POS  " + juce::String (percent) + " %",
                 getLocalBounds().reduced (10, 2).removeFromBottom (13),
                 juce::Justification::centredLeft, false);
+
+    g.setColour (theme.accent.withAlpha (0.75f));
+    g.drawText (table->getName().toUpperCase().substring (0, 24),
+                getLocalBounds().reduced (10, 2).removeFromBottom (13),
+                juce::Justification::centredRight, false);
 
     if (! oscOn)
     {
@@ -1306,12 +1328,74 @@ void LfoDisplay::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+ArpDisplay::ArpDisplay (WispProcessor& p)
+    : processor (p)
+{
+    startTimerHz (30);
+}
+
+void ArpDisplay::timerCallback()
+{
+    const int step = processor.getArpStep();
+
+    if (step != lastStep)
+    {
+        lastStep = step;
+        repaint();
+    }
+}
+
+void ArpDisplay::paint (juce::Graphics& g)
+{
+    auto area = getLocalBounds().toFloat();
+
+    if (area.isEmpty())
+        return;
+
+    g.setColour (theme.background.brighter (0.04f));
+    g.fillRoundedRectangle (area, 4.0f);
+    g.setColour (theme.border);
+    g.drawRoundedRectangle (area.reduced (0.5f), 4.0f, 1.0f);
+
+    const int step = juce::jlimit (0, 15, processor.getArpStep() % 16);
+    auto lane = area.reduced (12.0f, 20.0f);
+    const float cellWidth = lane.getWidth() / 16.0f;
+
+    for (int i = 0; i < 16; ++i)
+    {
+        const float height = lane.getHeight() * (0.32f + 0.62f
+                              * std::abs (std::sin ((float) i * 1.7f + 0.6f)));
+        auto cell = juce::Rectangle<float> (lane.getX() + (float) i * cellWidth + 2.0f,
+                                            lane.getBottom() - height,
+                                            cellWidth - 4.0f, height);
+        const bool on = i == step;
+
+        g.setColour (on ? theme.accent : theme.accent.withAlpha (i % 4 == 0 ? 0.28f : 0.14f));
+        g.fillRoundedRectangle (cell, 2.0f);
+
+        if (on)
+        {
+            g.setColour (theme.accent2);
+            g.drawRoundedRectangle (cell.expanded (1.0f), 2.5f, 1.2f);
+        }
+    }
+
+    g.setColour (theme.dimText);
+    g.setFont (labelFont (8.5f, 0.12f, false));
+    g.drawText ("HOLD NOTES TO PLAY THE PATTERN",
+                getLocalBounds().reduced (10, 3).removeFromTop (12),
+                juce::Justification::centredLeft, false);
+}
+
+//==============================================================================
 WispEditor::WispEditor (WispProcessor& p)
     : AudioProcessorEditor (&p),
       processor (p),
       waveA (p, "a_shape", "a_wavefx", "a_on"),
       waveB (p, "b_shape", "b_wavefx", "b_on"),
+      waveC (p, "c_shape", "c_wavefx", "c_on"),
       filterDisplay (p),
+      arpDisplay (p),
       keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard),
       lfoDisplay (p)
 {
@@ -1341,10 +1425,13 @@ WispEditor::WispEditor (WispProcessor& p)
     addAndMakeVisible (seasonLabel);
 
     oscTab.setRadioGroupId (400);
+    arpTab.setRadioGroupId (400);
     fxTab.setRadioGroupId (400);
     oscTab.onClick = [this] { showPage (Page::osc); };
+    arpTab.onClick = [this] { showPage (Page::arp); };
     fxTab.onClick = [this] { showPage (Page::fx); };
     addAndMakeVisible (oscTab);
+    addAndMakeVisible (arpTab);
     addAndMakeVisible (fxTab);
 
     themeBox.addItem ("Spring", 1);
@@ -1361,13 +1448,69 @@ WispEditor::WispEditor (WispProcessor& p)
     };
     addAndMakeVisible (themeBox);
 
+    // ---- Presets -----------------------------------------------------------
+    presetLabel.setText ("PRESET", juce::dontSendNotification);
+    presetLabel.setFont (labelFont (8.5f, 0.16f, false));
+    presetLabel.setJustificationType (juce::Justification::centredRight);
+    addAndMakeVisible (presetLabel);
+
+    for (int i = 0; i < processor.getNumPrograms(); ++i)
+        presetBox.addItem (processor.getProgramName (i), i + 1);
+
+    presetBox.addSeparator();
+    presetBox.addItem ("Save preset...", 1001);
+    presetBox.addItem ("Load preset...", 1002);
+
+    presetBox.setSelectedId (processor.getCurrentProgram() + 1, juce::dontSendNotification);
+    presetBox.onChange = [this]
+    {
+        const int id = presetBox.getSelectedId();
+
+        if (id == 1001)
+        {
+            presetBox.setSelectedId (processor.getCurrentProgram() + 1,
+                                     juce::dontSendNotification);
+            savePresetFile();
+            return;
+        }
+
+        if (id == 1002)
+        {
+            presetBox.setSelectedId (processor.getCurrentProgram() + 1,
+                                     juce::dontSendNotification);
+            loadPresetFile();
+            return;
+        }
+
+        const int index = id - 1;
+
+        if (index >= 0 && index != processor.getCurrentProgram())
+            processor.setCurrentProgram (index);
+    };
+    addAndMakeVisible (presetBox);
+
+    prevPreset.setTooltip ("Previous preset");
+    nextPreset.setTooltip ("Next preset");
+    prevPreset.onClick = [this] { selectProgram (processor.getCurrentProgram() - 1); };
+    nextPreset.onClick = [this] { selectProgram (processor.getCurrentProgram() + 1); };
+
+    for (auto* button : { &prevPreset, &nextPreset })
+    {
+        button->setLookAndFeel (&lookAndFeel);
+        addAndMakeVisible (*button);
+    }
+
     // ---- Pages -------------------------------------------------------------
     addAndMakeVisible (oscPage);
+    addAndMakeVisible (arpPage);
     addAndMakeVisible (fxPage);
 
-    for (auto* panel : { &oscAPanel, &oscBPanel, &filterPanel, &ampPanel,
+    for (auto* panel : { &oscAPanel, &oscBPanel, &oscCPanel, &filterPanel, &ampPanel,
                          &lfoPanel, &unisonPanel, &outPanel })
         oscPage.addAndMakeVisible (*panel);
+
+    arpPage.addAndMakeVisible (arpPanel);
+    arpPage.addAndMakeVisible (arpDisplay);
 
     // The rack background sits behind the rows and the knobs.
     fxPage.addAndMakeVisible (fxChrome);
@@ -1377,18 +1520,23 @@ WispEditor::WispEditor (WispProcessor& p)
 
     oscPage.addAndMakeVisible (waveA);
     oscPage.addAndMakeVisible (waveB);
+    oscPage.addAndMakeVisible (waveC);
     oscPage.addAndMakeVisible (filterDisplay);
 
     // ---- Wave FX menus -----------------------------------------------------
     waveFxLabelA.setText ("WAVE FX", juce::dontSendNotification);
     waveFxLabelB.setText ("WAVE FX", juce::dontSendNotification);
+    waveFxLabelC.setText ("WAVE FX", juce::dontSendNotification);
     waveFxLabelA.setFont (labelFont (8.0f, 0.14f, false));
     waveFxLabelB.setFont (labelFont (8.0f, 0.14f, false));
+    waveFxLabelC.setFont (labelFont (8.0f, 0.14f, false));
     oscPage.addAndMakeVisible (waveFxLabelA);
     oscPage.addAndMakeVisible (waveFxLabelB);
+    oscPage.addAndMakeVisible (waveFxLabelC);
 
     oscPage.addAndMakeVisible (waveFxA);
     oscPage.addAndMakeVisible (waveFxB);
+    oscPage.addAndMakeVisible (waveFxC);
 
     const juce::StringArray waveFxChoices { "Clean", "Soft Clip", "Fold", "Asym", "Crush" };
 
@@ -1396,12 +1544,24 @@ WispEditor::WispEditor (WispProcessor& p)
     {
         waveFxA.addItem (waveFxChoices[i], i + 1);
         waveFxB.addItem (waveFxChoices[i], i + 1);
+        waveFxC.addItem (waveFxChoices[i], i + 1);
     }
 
     waveFxAAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         processor.apvts, "a_wavefx", waveFxA);
     waveFxBAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
         processor.apvts, "b_wavefx", waveFxB);
+    waveFxCAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processor.apvts, "c_wavefx", waveFxC);
+
+    // ---- Wavetable loading -------------------------------------------------
+    oscPage.addAndMakeVisible (loadWavButton);
+    oscPage.addAndMakeVisible (resetWavButton);
+
+    loadWavButton.setTooltip ("Load a WAV file as a wavetable. Drop a WAV anywhere on the window too.");
+    resetWavButton.setTooltip ("Go back to the built-in wavetable");
+    loadWavButton.onClick = [this] { chooseWavetable(); };
+    resetWavButton.onClick = [this] { processor.resetWavetable(); };
 
     // ---- FX effect modes ---------------------------------------------------
     fxPage.addAndMakeVisible (filterModeBox);
@@ -1474,16 +1634,41 @@ WispEditor::WispEditor (WispProcessor& p)
 
     lfoSyncButton.onClick = [this] { updateLfoControls(); };
 
+    // ---- Arpeggiator ---------------------------------------------------------
+    arpOn.setTooltip ("Switch the arpeggiator on or off");
+    arpPage.addAndMakeVisible (arpOn);
+
+    arpModeLabel.setText ("MODE", juce::dontSendNotification);
+    arpRateLabel.setText ("RATE", juce::dontSendNotification);
+    arpModeLabel.setFont (labelFont (8.5f, 0.14f, false));
+    arpRateLabel.setFont (labelFont (8.5f, 0.14f, false));
+    arpPage.addAndMakeVisible (arpModeLabel);
+    arpPage.addAndMakeVisible (arpRateLabel);
+    arpPage.addAndMakeVisible (arpModeBox);
+    arpPage.addAndMakeVisible (arpRateBox);
+
+    fillFromParameter (arpModeBox, "arp_mode");
+    fillFromParameter (arpRateBox, "arp_rate");
+
+    arpModeAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processor.apvts, "arp_mode", arpModeBox);
+    arpRateAttach = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processor.apvts, "arp_rate", arpRateBox);
+
     // On/off switches for each oscillator and for both filter sections.
-    for (auto* button : { &oscAOn, &oscBOn, &voiceFilterOn })
+    for (auto* button : { &oscAOn, &oscBOn, &oscCOn, &voiceFilterOn })
         oscPage.addAndMakeVisible (*button);
 
     oscAOnAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         processor.apvts, "a_on", oscAOn);
     oscBOnAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         processor.apvts, "b_on", oscBOn);
+    oscCOnAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processor.apvts, "c_on", oscCOn);
     voiceFilterOnAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         processor.apvts, "filter_on", voiceFilterOn);
+    arpOnAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
+        processor.apvts, "arp_on", arpOn);
 
     multiBandButton.setTooltip ("Split the compressor into three bands");
     fxPage.addAndMakeVisible (multiBandButton);
@@ -1494,9 +1679,12 @@ WispEditor::WispEditor (WispProcessor& p)
     // ---- Knobs -------------------------------------------------------------
     for (int i = 0; i < numKnobs; ++i)
     {
-        auto& page = (i < firstFxKnob) ? oscPage : fxPage;
+        auto& page = i < firstArpKnob ? oscPage : (i < firstFxKnob ? arpPage : fxPage);
         setupKnob (i, page);
     }
+
+    loadWavButton.setLookAndFeel (&lookAndFeel);
+    resetWavButton.setLookAndFeel (&lookAndFeel);
 
     for (int i = firstFxKnob; i < numKnobs; ++i)
     {
@@ -1514,9 +1702,9 @@ WispEditor::WispEditor (WispProcessor& p)
 
     applyTheme (currentTheme);
 
-    setSize (1040, 720);
+    setSize (1180, 740);
     setResizable (true, true);
-    setResizeLimits (900, 620, 1500, 950);
+    setResizeLimits (1080, 660, 1600, 1000);
 
     readChainFromParams();
     rebuildRows();
@@ -1548,6 +1736,88 @@ void WispEditor::setupKnob (int index, juce::Component& parent)
     if (auto* parameter = processor.apvts.getParameter (knobIds[index]))
         knob.slider.setDoubleClickReturnValue (true,
                                                parameter->convertFrom0to1 (parameter->getDefaultValue()));
+}
+
+//==============================================================================
+void WispEditor::chooseWavetable()
+{
+    wavChooser = std::make_unique<juce::FileChooser> ("Load a wavetable file", juce::File(),
+                                                      "*.wav;*.aif;*.aiff");
+
+    juce::Component::SafePointer<WispEditor> safe (this);
+
+    wavChooser->launchAsync (juce::FileBrowserComponent::openMode
+                               | juce::FileBrowserComponent::canSelectFiles,
+                             [safe] (const juce::FileChooser& chooser)
+                             {
+                                 const auto file = chooser.getResult();
+
+                                 if (safe != nullptr && file.existsAsFile())
+                                     safe->loadWavetable (file);
+                             });
+}
+
+void WispEditor::loadWavetable (const juce::File& file)
+{
+    const auto error = processor.loadWavetableFile (file);
+
+    if (error.isNotEmpty())
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                "Wavetable", error);
+}
+
+bool WispEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& file : files)
+        if (file.endsWithIgnoreCase (".wav") || file.endsWithIgnoreCase (".aif")
+            || file.endsWithIgnoreCase (".aiff"))
+            return true;
+
+    return false;
+}
+
+void WispEditor::fileDragEnter (const juce::StringArray&, int, int)
+{
+    fileDragActive = true;
+    repaint();
+}
+
+void WispEditor::fileDragExit (const juce::StringArray&)
+{
+    fileDragActive = false;
+    repaint();
+}
+
+void WispEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    fileDragActive = false;
+    repaint();
+
+    for (const auto& file : files)
+        if (file.endsWithIgnoreCase (".wav") || file.endsWithIgnoreCase (".aif")
+            || file.endsWithIgnoreCase (".aiff"))
+        {
+            loadWavetable (juce::File (file));
+            break;
+        }
+}
+
+void WispEditor::paintOverChildren (juce::Graphics& g)
+{
+    if (! fileDragActive)
+        return;
+
+    const auto area = getLocalBounds().toFloat().reduced (3.0f);
+
+    g.setColour (currentTheme.accent.withAlpha (0.10f));
+    g.fillAll();
+    g.setColour (currentTheme.accent);
+    g.drawRoundedRectangle (area, 6.0f, 2.0f);
+
+    g.setColour (currentTheme.text);
+    g.setFont (labelFont (16.0f, 0.20f));
+    g.drawText ("DROP A WAV FILE TO LOAD A WAVETABLE", getLocalBounds(),
+                juce::Justification::centred, false);
 }
 
 //==============================================================================
@@ -1619,24 +1889,28 @@ void WispEditor::layoutOscPage (juce::Rectangle<int> area)
     const int gap = 10;
 
     auto top = area.removeFromTop (juce::roundToInt ((float) area.getHeight() * 0.545f));
-    auto leftHalf = top.removeFromLeft ((top.getWidth() - gap) / 2);
+    const int panelWidth = (top.getWidth() - 2 * gap) / 3;
+    oscAPanel.setBounds (top.removeFromLeft (panelWidth));
     top.removeFromLeft (gap);
-    oscAPanel.setBounds (leftHalf);
-    oscBPanel.setBounds (top);
+    oscBPanel.setBounds (top.removeFromLeft (panelWidth));
+    top.removeFromLeft (gap);
+    oscCPanel.setBounds (top);
 
     area.removeFromTop (gap);
     auto bottom = area;
 
     const int width = bottom.getWidth();
-    const int filterWidth = juce::roundToInt ((float) width * 0.215f);
-    const int ampWidth    = juce::roundToInt ((float) width * 0.205f);
-    const int lfoWidth    = juce::roundToInt ((float) width * 0.29f);
-    const int uniWidth    = juce::roundToInt ((float) width * 0.125f);
+    const int filterWidth = juce::roundToInt ((float) width * 0.22f);
+    const int ampWidth    = juce::roundToInt ((float) width * 0.18f);
+    const int lfoWidth    = juce::roundToInt ((float) width * 0.24f);
+    const int uniWidth    = juce::roundToInt ((float) width * 0.105f);
 
     oscAOn.setBounds (oscAPanel.getX() + oscAPanel.getWidth() - 30,
                       oscAPanel.getY() + 3, 22, 18);
     oscBOn.setBounds (oscBPanel.getX() + oscBPanel.getWidth() - 30,
                       oscBPanel.getY() + 3, 22, 18);
+    oscCOn.setBounds (oscCPanel.getX() + oscCPanel.getWidth() - 30,
+                      oscCPanel.getY() + 3, 22, 18);
 
     filterPanel.setBounds (bottom.removeFromLeft (filterWidth));
     bottom.removeFromLeft (gap);
@@ -1655,8 +1929,14 @@ void WispEditor::layoutOscPage (juce::Rectangle<int> area)
 
         waveA.setBounds (content.reduced (0, 2));
         waveFxLabelA.setBounds (comboRow.removeFromLeft (56).reduced (0, 4));
-        waveFxA.setBounds (comboRow.removeFromLeft (140).reduced (0, 2));
-        placeKnobRow (knobZone, 0, 5, 50);
+        waveFxA.setBounds (comboRow.removeFromLeft (120).reduced (0, 2));
+
+        auto tableButtons = comboRow.removeFromRight (140);
+        resetWavButton.setBounds (tableButtons.removeFromRight (48).reduced (2));
+        tableButtons.removeFromRight (4);
+        loadWavButton.setBounds (tableButtons.removeFromRight (84).reduced (2));
+
+        placeKnobRow (knobZone, 0, 6, 48);
     }
 
     {
@@ -1666,26 +1946,37 @@ void WispEditor::layoutOscPage (juce::Rectangle<int> area)
 
         waveB.setBounds (content.reduced (0, 2));
         waveFxLabelB.setBounds (comboRow.removeFromLeft (56).reduced (0, 4));
-        waveFxB.setBounds (comboRow.removeFromLeft (140).reduced (0, 2));
-        placeKnobRow (knobZone, 5, 5, 50);
+        waveFxB.setBounds (comboRow.removeFromLeft (120).reduced (0, 2));
+        placeKnobRow (knobZone, 6, 6, 48);
     }
 
     {
-        voiceFilterOn.setBounds (filterPanel.getX() + filterPanel.getWidth() - 140,
-                                 filterPanel.getY() + 3, 20, 18);
-        filterTypeBox.setBounds (filterPanel.getX() + filterPanel.getWidth() - 116,
-                                  filterPanel.getY() + 3, 108, 18);
+        auto content = oscCPanel.getBounds().withTrimmedTop (26).reduced (10);
+        auto knobZone = content.removeFromBottom (86);
+        auto comboRow = content.removeFromBottom (24);
+
+        waveC.setBounds (content.reduced (0, 2));
+        waveFxLabelC.setBounds (comboRow.removeFromLeft (56).reduced (0, 4));
+        waveFxC.setBounds (comboRow.removeFromLeft (120).reduced (0, 2));
+        placeKnobRow (knobZone, 12, 5, 48);
+    }
+
+    {
+        voiceFilterOn.setBounds (filterPanel.getX() + filterPanel.getWidth() - 118,
+                                 filterPanel.getY() + 3, 18, 18);
+        filterTypeBox.setBounds (filterPanel.getX() + filterPanel.getWidth() - 96,
+                                  filterPanel.getY() + 3, 90, 18);
 
         auto content = filterPanel.contentBounds().translated (filterPanel.getX(), filterPanel.getY());
-        auto knobZone = content.removeFromBottom (92);
+        auto knobZone = content.removeFromBottom (86);
 
         filterDisplay.setBounds (content.reduced (2, 2));
-        placeKnobRow (knobZone, 10, 3, 46);
+        placeKnobRow (knobZone, 17, 5, 38);
     }
 
     {
         auto content = ampPanel.contentBounds().translated (ampPanel.getX(), ampPanel.getY());
-        placeKnobRow (content, 13, 4, 42);
+        placeKnobRow (content, 22, 4, 40);
     }
 
     {
@@ -1701,7 +1992,7 @@ void WispEditor::layoutOscPage (juce::Rectangle<int> area)
         controls.removeFromLeft (6);
 
         lfoDivBox.setBounds (left.withSizeKeepingCentre (left.getWidth(), 22));
-        placeKnobRow (left, 17, 1, 40);
+        placeKnobRow (left, 26, 1, 40);
 
         lfoSyncButton.setBounds (controls.removeFromTop (32).reduced (0, 4));
         lfoFeelBox.setBounds (controls.removeFromTop (22));
@@ -1709,12 +2000,12 @@ void WispEditor::layoutOscPage (juce::Rectangle<int> area)
 
     {
         auto content = unisonPanel.contentBounds().translated (unisonPanel.getX(), unisonPanel.getY());
-        placeKnobRow (content, 18, 3, 36);
+        placeKnobRow (content, 27, 3, 32);
     }
 
     {
         auto content = outPanel.contentBounds().translated (outPanel.getX(), outPanel.getY());
-        placeKnobRow (content, 21, 1, 46);
+        placeKnobRow (content, 30, 4, 42);
     }
 
     updateLfoControls();
@@ -1724,10 +2015,36 @@ void WispEditor::updateLfoControls()
 {
     const bool sync = processor.apvts.getRawParameterValue ("lfo_sync")->load() > 0.5f;
 
-    knobs[17].slider.setVisible (! sync);
-    knobs[17].label.setVisible (! sync);
+    knobs[26].slider.setVisible (! sync);
+    knobs[26].label.setVisible (! sync);
     lfoDivBox.setVisible (sync);
     lfoFeelBox.setEnabled (sync);
+}
+
+void WispEditor::layoutArpPage (juce::Rectangle<int> area)
+{
+    if (area.isEmpty())
+        return;
+
+    arpPanel.setBounds (area.reduced (6));
+    arpOn.setBounds (arpPanel.getX() + arpPanel.getWidth() - 32,
+                     arpPanel.getY() + 3, 22, 18);
+
+    auto content = arpPanel.contentBounds().translated (arpPanel.getX(), arpPanel.getY());
+    auto topRow = content.removeFromTop (28);
+
+    arpModeLabel.setBounds (topRow.removeFromLeft (46).reduced (0, 4));
+    arpModeBox.setBounds (topRow.removeFromLeft (130).reduced (0, 2));
+    topRow.removeFromLeft (18);
+    arpRateLabel.setBounds (topRow.removeFromLeft (40).reduced (0, 4));
+    arpRateBox.setBounds (topRow.removeFromLeft (100).reduced (0, 2));
+
+    content.removeFromTop (8);
+    auto knobZone = content.removeFromBottom (104);
+    arpDisplay.setBounds (content.reduced (2, 2));
+    placeKnobRow (knobZone.withSizeKeepingCentre (
+                      juce::jmin (knobZone.getWidth(), 320), knobZone.getHeight()),
+                  firstArpKnob, 3, 54);
 }
 
 void WispEditor::layoutFxPage (juce::Rectangle<int> area)
@@ -2067,7 +2384,13 @@ void WispEditor::resized()
 
     brand.setBounds (28, 6, 220, 48);
     oscTab.setBounds (250, 16, 76, 28);
-    fxTab.setBounds (332, 16, 76, 28);
+    arpTab.setBounds (332, 16, 80, 28);
+    fxTab.setBounds (418, 16, 76, 28);
+
+    presetLabel.setBounds (508, 18, 48, 24);
+    prevPreset.setBounds (558, 18, 24, 24);
+    presetBox.setBounds (586, 18, 148, 24);
+    nextPreset.setBounds (740, 18, 24, 24);
 
     area.reduce (12, 12);
 
@@ -2080,10 +2403,12 @@ void WispEditor::resized()
 
     hillsArea = area;
     oscPage.setBounds (area);
+    arpPage.setBounds (area);
     fxPage.setBounds (area);
 
     const auto pageArea = juce::Rectangle<int> (0, 0, area.getWidth(), area.getHeight());
     layoutOscPage (pageArea);
+    layoutArpPage (pageArea);
     layoutFxPage (pageArea);
 }
 
@@ -2092,10 +2417,95 @@ void WispEditor::showPage (Page page)
 {
     currentPage = page;
     oscPage.setVisible (page == Page::osc);
+    arpPage.setVisible (page == Page::arp);
     fxPage.setVisible (page == Page::fx);
     oscTab.setToggleState (page == Page::osc, juce::dontSendNotification);
+    arpTab.setToggleState (page == Page::arp, juce::dontSendNotification);
     fxTab.setToggleState (page == Page::fx, juce::dontSendNotification);
     repaint();
+}
+
+void WispEditor::selectProgram (int index)
+{
+    const int count = processor.getNumPrograms();
+
+    if (count <= 0)
+        return;
+
+    index = (index % count + count) % count;
+    processor.setCurrentProgram (index);
+    presetBox.setSelectedId (index + 1, juce::dontSendNotification);
+}
+
+void WispEditor::savePresetFile()
+{
+    const auto suggestion = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                                .getChildFile (processor.getProgramName (processor.getCurrentProgram())
+                                                 + ".wisp");
+
+    presetChooser = std::make_unique<juce::FileChooser> ("Save a Wisp preset", suggestion, "*.wisp");
+    juce::Component::SafePointer<WispEditor> safe (this);
+
+    presetChooser->launchAsync (juce::FileBrowserComponent::saveMode
+                                  | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                                [safe] (const juce::FileChooser& chooser)
+                                {
+                                    if (safe == nullptr)
+                                        return;
+
+                                    auto file = chooser.getResult();
+
+                                    if (file == juce::File())
+                                        return;
+
+                                    if (! file.hasFileExtension ("wisp"))
+                                        file = file.withFileExtension ("wisp");
+
+                                    juce::MemoryBlock state;
+                                    safe->processor.getStateInformation (state);
+
+                                    if (! file.replaceWithData (state.getData(), state.getSize()))
+                                        juce::AlertWindow::showMessageBoxAsync (
+                                            juce::MessageBoxIconType::WarningIcon, "Preset",
+                                            "Cannot write this file.");
+                                });
+}
+
+void WispEditor::loadPresetFile()
+{
+    presetChooser = std::make_unique<juce::FileChooser> ("Load a Wisp preset",
+                                                        juce::File(), "*.wisp");
+    juce::Component::SafePointer<WispEditor> safe (this);
+
+    presetChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                  | juce::FileBrowserComponent::canSelectFiles,
+                                [safe] (const juce::FileChooser& chooser)
+                                {
+                                    if (safe == nullptr)
+                                        return;
+
+                                    const auto file = chooser.getResult();
+
+                                    if (! file.existsAsFile())
+                                        return;
+
+                                    juce::MemoryBlock state;
+
+                                    if (! file.loadFileAsData (state) || state.getSize() == 0)
+                                    {
+                                        juce::AlertWindow::showMessageBoxAsync (
+                                            juce::MessageBoxIconType::WarningIcon, "Preset",
+                                            "Cannot read this file.");
+                                        return;
+                                    }
+
+                                    safe->processor.setStateInformation (state.getData(),
+                                                                          (int) state.getSize());
+                                    safe->presetBox.setSelectedId (
+                                        safe->processor.getCurrentProgram() + 1,
+                                        juce::dontSendNotification);
+                                });
 }
 
 void WispEditor::setThemeIndex (int index, bool animate)
@@ -2148,8 +2558,8 @@ void WispEditor::applyTheme (const Theme& theme)
     currentTheme = theme;
     lookAndFeel.setTheme (theme, themeIndex);
 
-    for (auto* panel : { &oscAPanel, &oscBPanel, &filterPanel, &ampPanel,
-                         &lfoPanel, &unisonPanel, &outPanel })
+    for (auto* panel : { &oscAPanel, &oscBPanel, &oscCPanel, &filterPanel, &ampPanel,
+                         &lfoPanel, &unisonPanel, &outPanel, &arpPanel })
         panel->setTheme (theme);
 
     fxChrome.setTheme (theme);
@@ -2162,20 +2572,37 @@ void WispEditor::applyTheme (const Theme& theme)
 
     waveA.setTheme (theme);
     waveB.setTheme (theme);
+    waveC.setTheme (theme);
     filterDisplay.setTheme (theme);
     lfoDisplay.setTheme (theme);
+    arpDisplay.setTheme (theme);
 
     oscAOn.setTheme (theme);
     oscBOn.setTheme (theme);
+    oscCOn.setTheme (theme);
     voiceFilterOn.setTheme (theme);
+    arpOn.setTheme (theme);
 
     oscTab.setTheme (theme);
+    arpTab.setTheme (theme);
     fxTab.setTheme (theme);
 
     brand.setColour (juce::Label::textColourId, theme.text);
     seasonLabel.setColour (juce::Label::textColourId, theme.dimText);
+    presetLabel.setColour (juce::Label::textColourId, theme.dimText);
+
+    for (auto* button : { &prevPreset, &nextPreset })
+    {
+        button->setColour (juce::TextButton::buttonColourId, theme.panelHeader);
+        button->setColour (juce::TextButton::textColourOffId, theme.dimText);
+        button->setColour (juce::TextButton::textColourOnId, theme.text);
+        button->repaint();
+    }
     waveFxLabelA.setColour (juce::Label::textColourId, theme.dimText);
     waveFxLabelB.setColour (juce::Label::textColourId, theme.dimText);
+    waveFxLabelC.setColour (juce::Label::textColourId, theme.dimText);
+    arpModeLabel.setColour (juce::Label::textColourId, theme.dimText);
+    arpRateLabel.setColour (juce::Label::textColourId, theme.dimText);
 
     auto styleCombo = [&theme] (juce::ComboBox& box)
     {
@@ -2188,14 +2615,27 @@ void WispEditor::applyTheme (const Theme& theme)
     };
 
     styleCombo (themeBox);
+    styleCombo (presetBox);
     styleCombo (waveFxA);
     styleCombo (waveFxB);
+    styleCombo (waveFxC);
+    styleCombo (arpModeBox);
+    styleCombo (arpRateBox);
     styleCombo (filterModeBox);
     styleCombo (distModeBox);
     styleCombo (filterTypeBox);
     styleCombo (lfoModeBox);
     styleCombo (lfoDivBox);
     styleCombo (lfoFeelBox);
+
+    for (auto* button : { &loadWavButton, &resetWavButton })
+    {
+        button->setColour (juce::TextButton::buttonColourId, theme.panelHeader);
+        button->setColour (juce::TextButton::buttonOnColourId, theme.accent.withAlpha (0.3f));
+        button->setColour (juce::TextButton::textColourOffId, theme.dimText);
+        button->setColour (juce::TextButton::textColourOnId, theme.text);
+        button->repaint();
+    }
 
     lfoSyncButton.setColour (juce::ToggleButton::textColourId, theme.dimText);
     lfoSyncButton.setColour (juce::ToggleButton::tickColourId, theme.accent);

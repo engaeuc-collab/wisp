@@ -181,6 +181,19 @@ struct MixEffects::Impl
     // Reverb.
     juce::Reverb reverb;
 
+    // Flanger.
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> flangerDelay { 48000 };
+    std::array<float, 2> flangerFeedback {};
+    float flangerPhase = 0.0f;
+
+    // Bit crusher.
+    std::array<float, 2> crushHeld {};
+    int crushCounter = 0;
+
+    // Hyper.
+    juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> hyperDelay { 48000 };
+    float hyperPhase = 0.0f;
+
     // -------------------------------------------------------------------------
     void prepare (double newSampleRate, int maximumBlockSize)
     {
@@ -201,6 +214,12 @@ struct MixEffects::Impl
         delayLine.prepare (spec);
         delayTime.reset (sampleRate, 0.05);
         delayTime.setCurrentAndTargetValue (0.3f * (float) sampleRate);
+
+        flangerDelay.setMaximumDelayInSamples ((int) (sampleRate * 0.04) + 8);
+        flangerDelay.prepare (spec);
+
+        hyperDelay.setMaximumDelayInSamples ((int) (sampleRate * 0.06) + 8);
+        hyperDelay.prepare (spec);
 
         for (auto& channel : eqFilters)
             for (auto& filter : channel)
@@ -255,6 +274,16 @@ struct MixEffects::Impl
         delayLine.reset();
         delayTime.setCurrentAndTargetValue (juce::jlimit (1.0f, 1000.0f, params.delayTimeMs)
                                               * 0.001f * (float) sampleRate);
+
+        flangerDelay.reset();
+        flangerFeedback.fill (0.0f);
+        flangerPhase = 0.0f;
+
+        crushHeld.fill (0.0f);
+        crushCounter = 0;
+
+        hyperDelay.reset();
+        hyperPhase = 0.0f;
 
         reverb.reset();
 
@@ -326,6 +355,9 @@ struct MixEffects::Impl
                 case FxRack::compressor: applyCompressor (numSamples); break;
                 case FxRack::delay:      applyDelay (numSamples); break;
                 case FxRack::reverb:     applyReverb (numSamples); break;
+                case FxRack::flanger:    applyFlanger (numSamples); break;
+                case FxRack::bitcrush:   applyBitCrush (numSamples); break;
+                case FxRack::hyper:      applyHyper (numSamples); break;
                 default: break;
             }
         }
@@ -781,6 +813,126 @@ struct MixEffects::Impl
     }
 
     std::array<float, 2> lastDelayOut {};
+
+    //==========================================================================
+    void applyFlanger (int numSamples)
+    {
+        const float mix = juce::jlimit (0.0f, 1.0f, params.flangerMix);
+
+        if (mix <= 0.0001f)
+            return;
+
+        const float rate = juce::jlimit (0.01f, 10.0f, params.flangerRate);
+        const float depth = juce::jlimit (0.0f, 1.0f, params.flangerDepth);
+        const float increment = rate / (float) sampleRate;
+        const float feedback = 0.25f + depth * 0.45f;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float leftLfo = 0.5f + 0.5f * std::sin (flangerPhase
+                                                          * juce::MathConstants<float>::twoPi);
+            const float rightLfo = 0.5f + 0.5f * std::sin ((flangerPhase + 0.25f)
+                                                           * juce::MathConstants<float>::twoPi);
+
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float input = work.getSample (ch, i);
+                const float lfo = ch == 0 ? leftLfo : rightLfo;
+                const float delaySamples = (0.6f + depth * 7.0f * lfo) * 0.001f
+                                             * (float) sampleRate;
+
+                flangerDelay.setDelay (delaySamples);
+                flangerDelay.pushSample (ch, input + flangerFeedback[(size_t) ch] * feedback);
+                const float wet = flangerDelay.popSample (ch);
+                flangerFeedback[(size_t) ch] = wet;
+
+                work.setSample (ch, i, input + mix * 0.7f * (wet - input));
+            }
+
+            flangerPhase += increment;
+            if (flangerPhase >= 1.0f)
+                flangerPhase -= 1.0f;
+        }
+    }
+
+    //==========================================================================
+    void applyBitCrush (int numSamples)
+    {
+        const float mix = juce::jlimit (0.0f, 1.0f, params.crushMix);
+
+        if (mix <= 0.0001f)
+            return;
+
+        const float bits = juce::jlimit (1.0f, 16.0f, params.crushBits);
+        const float steps = std::pow (2.0f, bits - 1.0f);
+        const int hold = juce::jlimit (1, 64, juce::roundToInt (params.crushDownsample));
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (crushCounter <= 0)
+            {
+                crushHeld[0] = work.getSample (0, i);
+                crushHeld[1] = work.getSample (1, i);
+                crushCounter = hold;
+            }
+
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float input = work.getSample (ch, i);
+                const float quantised = std::round (juce::jlimit (-1.0f, 1.0f, crushHeld[(size_t) ch])
+                                                      * steps) / steps;
+                work.setSample (ch, i, input + mix * (quantised - input));
+            }
+
+            --crushCounter;
+        }
+    }
+
+    //==========================================================================
+    void applyHyper (int numSamples)
+    {
+        const float mix = juce::jlimit (0.0f, 1.0f, params.hyperMix);
+
+        if (mix <= 0.0001f)
+            return;
+
+        const float width = juce::jlimit (0.0f, 1.0f, params.hyperWidth);
+        const float rate = juce::jlimit (0.01f, 5.0f, params.hyperRate);
+        const float increment = rate / (float) sampleRate;
+        const float baseMs = 4.0f + width * 8.0f;
+        const float sweepMs = 1.5f + width * 3.0f;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float lfoL = std::sin (hyperPhase * juce::MathConstants<float>::twoPi);
+            const float lfoR = std::sin ((hyperPhase + 0.33f) * juce::MathConstants<float>::twoPi);
+
+            const float inputL = work.getSample (0, i);
+            const float inputR = work.getSample (1, i);
+            const float mid = 0.5f * (inputL + inputR);
+            const float side = 0.5f * (inputL - inputR);
+
+            hyperDelay.setDelay ((baseMs + sweepMs * lfoL) * 0.001f * (float) sampleRate);
+            hyperDelay.pushSample (0, inputL);
+            const float wetL = hyperDelay.popSample (0);
+
+            hyperDelay.setDelay ((baseMs - sweepMs * lfoR) * 0.001f * (float) sampleRate);
+            hyperDelay.pushSample (1, inputR);
+            const float wetR = hyperDelay.popSample (1);
+
+            const float wideSide = side * (1.0f + width * 1.8f);
+            const float tapSide = 0.5f * (wetL - wetR) * width;
+            const float outL = mid + wideSide + tapSide;
+            const float outR = mid - wideSide - tapSide;
+
+            work.setSample (0, i, inputL + mix * (outL - inputL));
+            work.setSample (1, i, inputR + mix * (outR - inputR));
+
+            hyperPhase += increment;
+            if (hyperPhase >= 1.0f)
+                hyperPhase -= 1.0f;
+        }
+    }
 
     //==========================================================================
     void applyReverb (int numSamples)

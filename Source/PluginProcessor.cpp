@@ -64,6 +64,12 @@ namespace
             [] (float value, int) { return juce::String (value, 2) + " Hz"; });
     }
 
+    juce::AudioParameterFloatAttributes centsAttribute()
+    {
+        return juce::AudioParameterFloatAttributes().withStringFromValueFunction (
+            [] (float value, int) { return juce::String (value, 1) + " ct"; });
+    }
+
     juce::AudioParameterFloatAttributes lfoRateAttribute()
     {
         return juce::AudioParameterFloatAttributes().withStringFromValueFunction (
@@ -96,6 +102,134 @@ namespace
 
     const juce::StringArray lfoFeels { "Straight", "Triplet", "Dotted" };
     const juce::StringArray lfoModes { "Free", "Retrigger", "Envelope" };
+    const juce::StringArray arpModes { "Up", "Down", "Up-Down", "Random", "As Played" };
+    const juce::StringArray arpRates { "1/4", "1/8", "1/8 T", "1/16", "1/16 T", "1/32" };
+
+    //==========================================================================
+    // Factory sounds. A preset is a list of plain parameter values plus an FX
+    // chain. Every sound starts from the parameter defaults, so a preset is
+    // the same each time you pick it.
+    struct PresetValue
+    {
+        const char* id;
+        float value;
+    };
+
+    struct FactoryPreset
+    {
+        const char* name;
+        std::vector<PresetValue> values;
+        std::vector<int> chain;
+    };
+
+    const std::vector<FactoryPreset>& factoryPresets()
+    {
+        static const std::vector<FactoryPreset> presets {
+            { "Init",
+              {},
+              { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } },
+
+            { "Warm Pad",
+              { { "a_shape", 30.0f }, { "a_level", 70.0f }, { "a_pan", -15.0f },
+                { "b_shape", 55.0f }, { "b_level", 55.0f }, { "b_pan", 15.0f },
+                { "b_oct", -1.0f },
+                { "c_on", 1.0f }, { "c_shape", 20.0f }, { "c_level", 30.0f },
+                { "c_oct", -1.0f }, { "c_pan", 20.0f },
+                { "cutoff", 2400.0f }, { "resonance", 22.0f },
+                { "attack", 450.0f }, { "decay", 900.0f }, { "sustain", 75.0f },
+                { "release", 1400.0f }, { "filterAmount", 18.0f },
+                { "lfo_sync", 1.0f }, { "lfo_div", 5.0f }, { "lfo_mode", 1.0f },
+                { "unison", 7.0f }, { "detune", 18.0f }, { "spread", 80.0f },
+                { "sub_level", 18.0f }, { "volume", -8.0f },
+                { "chorus_mix", 45.0f }, { "phaser_mix", 20.0f },
+                { "delay_mix", 25.0f }, { "reverb_mix", 45.0f } },
+              { 3, 2, 7, 8 } },
+
+            { "Hyper Saw",
+              { { "a_shape", 78.0f }, { "a_level", 75.0f },
+                { "b_shape", 100.0f }, { "b_level", 45.0f }, { "b_pan", 10.0f },
+                { "c_on", 1.0f }, { "c_shape", 100.0f }, { "c_level", 35.0f },
+                { "c_oct", 1.0f }, { "c_pan", -20.0f },
+                { "cutoff", 11000.0f }, { "resonance", 15.0f },
+                { "attack", 5.0f }, { "decay", 400.0f }, { "sustain", 70.0f },
+                { "release", 300.0f },
+                { "unison", 8.0f }, { "detune", 28.0f }, { "spread", 95.0f },
+                { "sub_level", 25.0f }, { "volume", -9.0f },
+                { "hyper_width", 80.0f }, { "hyper_mix", 55.0f },
+                { "chorus_mix", 25.0f }, { "delay_mix", 15.0f },
+                { "reverb_mix", 20.0f } },
+              { 9, 3, 7, 8 } },
+
+            { "Pluck",
+              { { "a_shape", 45.0f }, { "b_shape", 15.0f }, { "b_level", 30.0f },
+                { "b_oct", 1.0f },
+                { "cutoff", 3200.0f }, { "resonance", 35.0f },
+                { "attack", 1.0f }, { "decay", 220.0f }, { "sustain", 8.0f },
+                { "release", 260.0f }, { "filterAmount", 55.0f },
+                { "arp_on", 1.0f }, { "arp_mode", 0.0f }, { "arp_rate", 3.0f },
+                { "arp_octaves", 2.0f }, { "arp_gate", 45.0f }, { "arp_swing", 10.0f },
+                { "lfo_sync", 1.0f }, { "lfo_div", 8.0f }, { "lfo_mode", 1.0f },
+                { "unison", 3.0f }, { "detune", 8.0f }, { "spread", 45.0f },
+                { "sub_level", 10.0f }, { "volume", -7.0f },
+                { "delay_mix", 28.0f }, { "delay_feedback", 35.0f },
+                { "reverb_mix", 25.0f } },
+              { 7, 8 } },
+
+            { "Sub Bass",
+              { { "a_shape", 0.0f }, { "a_level", 85.0f }, { "a_oct", -1.0f },
+                { "b_shape", 60.0f }, { "b_level", 30.0f }, { "b_oct", -1.0f },
+                { "cutoff", 800.0f }, { "resonance", 25.0f },
+                { "attack", 2.0f }, { "decay", 300.0f }, { "sustain", 80.0f },
+                { "release", 180.0f }, { "filter_drive", 35.0f },
+                { "filter_key", 30.0f },
+                { "unison", 2.0f }, { "detune", 6.0f }, { "spread", 20.0f },
+                { "sub_level", 95.0f }, { "glide", 35.0f }, { "volume", -5.0f },
+                { "dist_mix", 35.0f },
+                { "comp_mix", 50.0f }, { "comp_thresh", -18.0f } },
+              { 4, 6 } },
+
+            { "Glass Keys",
+              { { "a_shape", 10.0f }, { "a_level", 70.0f },
+                { "b_shape", 25.0f }, { "b_level", 30.0f }, { "a_fm", 25.0f },
+                { "cutoff", 9000.0f }, { "resonance", 12.0f },
+                { "attack", 3.0f }, { "decay", 700.0f }, { "sustain", 40.0f },
+                { "release", 900.0f },
+                { "unison", 3.0f }, { "detune", 9.0f }, { "spread", 60.0f },
+                { "sub_level", 12.0f }, { "volume", -8.0f },
+                { "chorus_mix", 30.0f }, { "delay_mix", 22.0f },
+                { "reverb_mix", 38.0f } },
+              { 3, 7, 8 } },
+
+            { "Growl",
+              { { "a_shape", 35.0f }, { "a_fm", 55.0f },
+                { "b_shape", 60.0f }, { "b_level", 55.0f },
+                { "cutoff", 1800.0f }, { "resonance", 45.0f },
+                { "attack", 5.0f }, { "decay", 400.0f }, { "sustain", 65.0f },
+                { "release", 300.0f }, { "filterAmount", 45.0f },
+                { "filter_drive", 65.0f },
+                { "lfo_sync", 1.0f }, { "lfo_div", 8.0f }, { "lfo_mode", 1.0f },
+                { "unison", 3.0f }, { "detune", 12.0f }, { "sub_level", 30.0f },
+                { "volume", -8.0f },
+                { "dist_mix", 45.0f }, { "phaser_mix", 30.0f },
+                { "fxfilter_cutoff", 4000.0f }, { "fxfilter_mix", 35.0f },
+                { "reverb_mix", 18.0f } },
+              { 4, 2, 1, 8 } },
+
+            { "Noise Sweep",
+              { { "a_shape", 50.0f }, { "a_level", 25.0f },
+                { "noise_level", 65.0f }, { "sub_level", 15.0f },
+                { "cutoff", 1200.0f }, { "resonance", 30.0f },
+                { "filter_mode", 1.0f },
+                { "attack", 700.0f }, { "decay", 1500.0f }, { "sustain", 80.0f },
+                { "release", 1800.0f }, { "filterAmount", 80.0f },
+                { "lfo_sync", 1.0f }, { "lfo_div", 4.0f }, { "lfo_mode", 1.0f },
+                { "unison", 2.0f }, { "spread", 70.0f }, { "volume", -9.0f },
+                { "reverb_mix", 55.0f }, { "delay_mix", 30.0f } },
+              { 8, 7 } }
+        };
+
+        return presets;
+    }
 
     juce::String lfoShapeToString (const LfoShape& shape)
     {
@@ -142,6 +276,8 @@ WispProcessor::WispProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    defaultWavetable = WavetableData::builtIn();
+    wavetable = defaultWavetable;
 }
 
 //==============================================================================
@@ -170,6 +306,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
         juce::ParameterID { "a_fm", 1 }, "FM A",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
 
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "a_fine", 1 }, "Fine A",
+        juce::NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, centsAttribute()));
+
     layout.add (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "a_on", 1 }, "OSC A On", true));
 
@@ -197,11 +337,42 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
         juce::ParameterID { "b_fm", 1 }, "FM B",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
 
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "b_fine", 1 }, "Fine B",
+        juce::NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, centsAttribute()));
+
     layout.add (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "b_on", 1 }, "OSC B On", true));
 
     layout.add (std::make_unique<ChoiceParam> (
         juce::ParameterID { "b_wavefx", 1 }, "Wave FX B", waveFxNames, 0));
+
+    // ---- Oscillator C --------------------------------------------------------
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "c_shape", 1 }, "Shape C",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 25.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "c_level", 1 }, "Level C",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 40.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "c_pan", 1 }, "Pan C",
+        juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f, panAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "c_oct", 1 }, "Octave C",
+        juce::NormalisableRange<float> (-2.0f, 2.0f, 1.0f), 0.0f, octaveAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "c_fine", 1 }, "Fine C",
+        juce::NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, centsAttribute()));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "c_on", 1 }, "OSC C On", false));
+
+    layout.add (std::make_unique<ChoiceParam> (
+        juce::ParameterID { "c_wavefx", 1 }, "Wave FX C", waveFxNames, 0));
 
     // ---- Voice filter and envelopes -----------------------------------------
     layout.add (std::make_unique<FloatParam> (
@@ -220,6 +391,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
 
     layout.add (std::make_unique<FloatParam> (
         juce::ParameterID { "filterAmount", 1 }, "LFO Amount",
+        juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "filter_drive", 1 }, "Filter Drive",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "filter_key", 1 }, "Filter Keytrack",
         juce::NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
 
     layout.add (std::make_unique<FloatParam> (
@@ -268,6 +447,39 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
     layout.add (std::make_unique<FloatParam> (
         juce::ParameterID { "spread", 1 }, "Spread",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "sub_level", 1 }, "Sub Level",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "noise_level", 1 }, "Noise Level",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "glide", 1 }, "Glide",
+        juce::NormalisableRange<float> (0.0f, 2000.0f, 0.0f, 0.35f), 0.0f, millisecondsAttribute()));
+
+    // ---- Arpeggiator ---------------------------------------------------------
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "arp_on", 1 }, "Arpeggiator On", false));
+
+    layout.add (std::make_unique<ChoiceParam> (
+        juce::ParameterID { "arp_mode", 1 }, "Arp Mode", arpModes, 0));
+
+    layout.add (std::make_unique<ChoiceParam> (
+        juce::ParameterID { "arp_rate", 1 }, "Arp Rate", arpRates, 3));
+
+    layout.add (std::make_unique<IntParam> (
+        juce::ParameterID { "arp_octaves", 1 }, "Arp Octaves", 1, 4, 1));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "arp_gate", 1 }, "Arp Gate",
+        juce::NormalisableRange<float> (5.0f, 100.0f, 1.0f), 60.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "arp_swing", 1 }, "Arp Swing",
+        juce::NormalisableRange<float> (0.0f, 45.0f, 1.0f), 0.0f, percentAttribute()));
 
     layout.add (std::make_unique<FloatParam> (
         juce::ParameterID { "volume", 1 }, "Volume",
@@ -404,6 +616,49 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
         juce::ParameterID { "reverb_mix", 1 }, "Reverb Mix",
         juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
 
+    // ---- MIX: flanger --------------------------------------------------------
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "flanger_rate", 1 }, "Flanger Rate",
+        juce::NormalisableRange<float> (0.05f, 8.0f, 0.01f, 0.4f), 0.30f, rateAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "flanger_depth", 1 }, "Flanger Depth",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "flanger_mix", 1 }, "Flanger Mix",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+
+    // ---- MIX: bit crusher ----------------------------------------------------
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "crush_bits", 1 }, "Crush Bits",
+        juce::NormalisableRange<float> (1.0f, 16.0f, 1.0f), 8.0f,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction (
+            [] (float value, int) { return juce::String (juce::roundToInt (value)) + " bit"; })));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "crush_rate", 1 }, "Crush Rate",
+        juce::NormalisableRange<float> (1.0f, 64.0f, 1.0f), 4.0f,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction (
+            [] (float value, int) { return "1/" + juce::String (juce::roundToInt (value)); })));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "crush_mix", 1 }, "Crush Mix",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+
+    // ---- MIX: hyper width ----------------------------------------------------
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "hyper_width", 1 }, "Hyper Width",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 50.0f, percentAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "hyper_rate", 1 }, "Hyper Rate",
+        juce::NormalisableRange<float> (0.05f, 2.0f, 0.01f, 0.5f), 0.20f, rateAttribute()));
+
+    layout.add (std::make_unique<FloatParam> (
+        juce::ParameterID { "hyper_mix", 1 }, "Hyper Mix",
+        juce::NormalisableRange<float> (0.0f, 100.0f, 1.0f), 0.0f, percentAttribute()));
+
     // ---- FX rack ------------------------------------------------------------
     // Slot 0 is the first effect in the chain. A value of 0 is an empty slot.
     // The value is the effect type plus one.
@@ -437,6 +692,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout WispProcessor::createParamet
     layout.add (std::make_unique<juce::AudioParameterBool> (
         juce::ParameterID { "reverb_on", 1 }, "Reverb On", true));
 
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "flanger_on", 1 }, "Flanger On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "crush_on", 1 }, "Bit Crusher On", true));
+
+    layout.add (std::make_unique<juce::AudioParameterBool> (
+        juce::ParameterID { "hyper_on", 1 }, "Hyper On", true));
+
     return layout;
 }
 
@@ -450,6 +714,7 @@ SynthParams WispProcessor::readSynthParams() const
     p.levelA = apvts.getRawParameterValue ("a_level")->load() * 0.01f;
     p.panA   = apvts.getRawParameterValue ("a_pan")->load() * 0.01f;
     p.octA   = apvts.getRawParameterValue ("a_oct")->load();
+    p.fineA  = apvts.getRawParameterValue ("a_fine")->load();
     p.fmA    = apvts.getRawParameterValue ("a_fm")->load() * 0.01f;
 
     p.bOn = apvts.getRawParameterValue ("b_on")->load() > 0.5f;
@@ -457,7 +722,15 @@ SynthParams WispProcessor::readSynthParams() const
     p.levelB = apvts.getRawParameterValue ("b_level")->load() * 0.01f;
     p.panB   = apvts.getRawParameterValue ("b_pan")->load() * 0.01f;
     p.octB   = apvts.getRawParameterValue ("b_oct")->load();
+    p.fineB  = apvts.getRawParameterValue ("b_fine")->load();
     p.fmB    = apvts.getRawParameterValue ("b_fm")->load() * 0.01f;
+
+    p.cOn    = apvts.getRawParameterValue ("c_on")->load() > 0.5f;
+    p.shapeC = apvts.getRawParameterValue ("c_shape")->load() * 0.01f;
+    p.levelC = apvts.getRawParameterValue ("c_level")->load() * 0.01f;
+    p.panC   = apvts.getRawParameterValue ("c_pan")->load() * 0.01f;
+    p.octC   = apvts.getRawParameterValue ("c_oct")->load();
+    p.fineC  = apvts.getRawParameterValue ("c_fine")->load();
 
     p.cutoff    = apvts.getRawParameterValue ("cutoff")->load();
     p.resonance = 0.05f + apvts.getRawParameterValue ("resonance")->load() * 0.009f;
@@ -469,6 +742,8 @@ SynthParams WispProcessor::readSynthParams() const
     p.release   = apvts.getRawParameterValue ("release")->load() * 0.001f;
 
     p.filterAmount = apvts.getRawParameterValue ("filterAmount")->load() * 0.01f;
+    p.filterDrive = apvts.getRawParameterValue ("filter_drive")->load() * 0.01f;
+    p.filterKeytrack = apvts.getRawParameterValue ("filter_key")->load() * 0.01f;
 
     // The rate knob holds Hz, or a note division when BPM sync is on.
     if (apvts.getRawParameterValue ("lfo_sync")->load() > 0.5f)
@@ -495,13 +770,32 @@ SynthParams WispProcessor::readSynthParams() const
     {
         const juce::SpinLock::ScopedLockType lock (shapeLock);
         p.lfo = lfoShape;
+        p.table = wavetable;
     }
 
     p.unison = (int) apvts.getRawParameterValue ("unison")->load();
     p.detune = apvts.getRawParameterValue ("detune")->load();
     p.spread = apvts.getRawParameterValue ("spread")->load() * 0.01f;
 
+    p.subLevel   = apvts.getRawParameterValue ("sub_level")->load() * 0.01f;
+    p.noiseLevel = apvts.getRawParameterValue ("noise_level")->load() * 0.01f;
+    p.glide      = apvts.getRawParameterValue ("glide")->load() * 0.001f;
+
     return p;
+}
+
+ArpParams WispProcessor::readArpParams() const
+{
+    ArpParams a;
+
+    a.on = apvts.getRawParameterValue ("arp_on")->load() > 0.5f;
+    a.mode = (int) apvts.getRawParameterValue ("arp_mode")->load();
+    a.rate = (int) apvts.getRawParameterValue ("arp_rate")->load();
+    a.octaves = (int) apvts.getRawParameterValue ("arp_octaves")->load();
+    a.gate = apvts.getRawParameterValue ("arp_gate")->load() * 0.01f;
+    a.swing = apvts.getRawParameterValue ("arp_swing")->load() * 0.01f;
+
+    return a;
 }
 
 FxParams WispProcessor::readFxParams() const
@@ -547,6 +841,18 @@ FxParams WispProcessor::readFxParams() const
     fx.reverbDamp = apvts.getRawParameterValue ("reverb_damp")->load() * 0.01f;
     fx.reverbMix  = apvts.getRawParameterValue ("reverb_mix")->load() * 0.01f;
 
+    fx.flangerRate  = apvts.getRawParameterValue ("flanger_rate")->load();
+    fx.flangerDepth = apvts.getRawParameterValue ("flanger_depth")->load() * 0.01f;
+    fx.flangerMix   = apvts.getRawParameterValue ("flanger_mix")->load() * 0.01f;
+
+    fx.crushBits = apvts.getRawParameterValue ("crush_bits")->load();
+    fx.crushDownsample = juce::jmax (1.0f, apvts.getRawParameterValue ("crush_rate")->load());
+    fx.crushMix = apvts.getRawParameterValue ("crush_mix")->load() * 0.01f;
+
+    fx.hyperWidth = apvts.getRawParameterValue ("hyper_width")->load() * 0.01f;
+    fx.hyperRate  = apvts.getRawParameterValue ("hyper_rate")->load();
+    fx.hyperMix   = apvts.getRawParameterValue ("hyper_mix")->load() * 0.01f;
+
     // The rack order and the bypass switches.
     for (int i = 0; i < FxRack::numTypes; ++i)
     {
@@ -569,6 +875,10 @@ void WispProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     engine.prepare (rate, samplesPerBlock);
     engine.setParams (readSynthParams());
 
+    arp.prepare (rate);
+    arp.setParams (readArpParams());
+    arpStep.store (0);
+
     effects.prepare (rate, juce::jmax (32, samplesPerBlock));
     effects.setParams (readFxParams());
 
@@ -582,6 +892,7 @@ void WispProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 void WispProcessor::releaseResources()
 {
     engine.allNotesOff();
+    arp.reset();
     effects.reset();
 }
 
@@ -628,6 +939,10 @@ void WispProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
             if (const auto bpm = position->getBpm())
                 hostBpm.store (*bpm);
 
+    arp.setParams (readArpParams());
+    arp.process (midiMessages, numSamples, hostBpm.load());
+    arpStep.store (arp.getStep());
+
     engine.setParams (readSynthParams());
     engine.process (buffer, midiMessages);
 
@@ -649,6 +964,68 @@ void WispProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
 }
 
 //==============================================================================
+int WispProcessor::getNumPrograms()
+{
+    return (int) factoryPresets().size();
+}
+
+void WispProcessor::setCurrentProgram (int index)
+{
+    loadFactoryPreset (juce::jlimit (0, getNumPrograms() - 1, index));
+}
+
+const juce::String WispProcessor::getProgramName (int index)
+{
+    const auto& presets = factoryPresets();
+
+    if (index < 0 || index >= (int) presets.size())
+        return {};
+
+    return presets[(size_t) index].name;
+}
+
+void WispProcessor::setParameterValue (const char* id, float value)
+{
+    if (auto* param = apvts.getParameter (id))
+    {
+        const auto range = param->getNormalisableRange();
+        const float clamped = range.snapToLegalValue (
+            juce::jlimit (range.start, range.end, value));
+        param->setValueNotifyingHost (param->convertTo0to1 (clamped));
+    }
+}
+
+void WispProcessor::setFxChain (const std::vector<int>& chain)
+{
+    for (int i = 0; i < FxRack::numTypes; ++i)
+        setParameterValue (("fx_slot" + juce::String (i)).toRawUTF8(), 0.0f);
+
+    for (size_t i = 0; i < chain.size() && i < (size_t) FxRack::numTypes; ++i)
+        setParameterValue (("fx_slot" + juce::String ((int) i)).toRawUTF8(),
+                           (float) (chain[i] + 1));
+}
+
+void WispProcessor::loadFactoryPreset (int index)
+{
+    const auto& presets = factoryPresets();
+
+    if (index < 0 || index >= (int) presets.size())
+        return;
+
+    // Start from the defaults, so no value stays from the old sound.
+    for (auto* param : getParameters())
+        param->setValueNotifyingHost (param->getDefaultValue());
+
+    setLfoShape (LfoShape());
+
+    for (const auto& value : presets[(size_t) index].values)
+        setParameterValue (value.id, value.value);
+
+    setFxChain (presets[(size_t) index].chain);
+    currentProgram = index;
+}
+
+//==============================================================================
 juce::AudioProcessorEditor* WispProcessor::createEditor()
 {
     return new WispEditor (*this);
@@ -657,8 +1034,22 @@ juce::AudioProcessorEditor* WispProcessor::createEditor()
 //==============================================================================
 void WispProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    // The curve has no parameter IDs, so it travels as a state property.
+    // The curve and the wavetable have no parameter IDs, so they travel as
+    // state properties. The built-in table is not saved: it is always there.
+    std::shared_ptr<const WavetableData> tableCopy;
+    bool custom = false;
+
+    {
+        const juce::SpinLock::ScopedLockType lock (shapeLock);
+        tableCopy = wavetable;
+        custom = customWavetable;
+    }
+
     apvts.state.setProperty ("lfoShape", lfoShapeToString (getLfoShape()), nullptr);
+    apvts.state.setProperty ("wavetable", custom && tableCopy != nullptr
+                                               ? tableCopy->toBase64() : juce::String(),
+                            nullptr);
+    apvts.state.setProperty ("program", currentProgram, nullptr);
 
     if (auto state = apvts.copyState().createXml())
         copyXmlToBinary (*state, destData);
@@ -680,6 +1071,8 @@ void WispProcessor::setStateInformation (const void* data, int sizeInBytes)
             hasRack = true;
 
     apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    currentProgram = juce::jlimit (0, getNumPrograms() - 1,
+                                   (int) apvts.state.getProperty ("program", 0));
 
     if (! hasRack)
         for (int i = 0; i < FxRack::numTypes; ++i)
@@ -689,6 +1082,21 @@ void WispProcessor::setStateInformation (const void* data, int sizeInBytes)
     LfoShape loaded;
     if (lfoShapeFromString (apvts.state.getProperty ("lfoShape").toString(), loaded))
         setLfoShape (loaded);
+
+    const auto storedTable = apvts.state.getProperty ("wavetable").toString();
+    auto table = storedTable.isNotEmpty() ? WavetableData::fromBase64 (storedTable) : nullptr;
+    const bool custom = table != nullptr;
+
+    if (table == nullptr)
+        table = defaultWavetable;
+
+    {
+        const juce::SpinLock::ScopedLockType lock (shapeLock);
+        wavetable = table;
+        customWavetable = custom;
+    }
+
+    wavetableVersion.fetch_add (1);
 }
 
 //==============================================================================
@@ -709,6 +1117,48 @@ void WispProcessor::setLfoShape (const LfoShape& shape)
     }
 
     shapeVersion.fetch_add (1);
+}
+
+//==============================================================================
+std::shared_ptr<const WavetableData> WispProcessor::getWavetable() const
+{
+    const juce::SpinLock::ScopedLockType lock (shapeLock);
+    return wavetable;
+}
+
+juce::String WispProcessor::getWavetableName() const
+{
+    const juce::SpinLock::ScopedLockType lock (shapeLock);
+    return wavetable != nullptr ? wavetable->getName() : juce::String();
+}
+
+juce::String WispProcessor::loadWavetableFile (const juce::File& file)
+{
+    juce::String error;
+    auto loaded = WavetableData::fromWavFile (file, error);
+
+    if (loaded == nullptr)
+        return error.isNotEmpty() ? error : juce::String ("Cannot read this file");
+
+    {
+        const juce::SpinLock::ScopedLockType lock (shapeLock);
+        wavetable = loaded;
+        customWavetable = true;
+    }
+
+    wavetableVersion.fetch_add (1);
+    return {};
+}
+
+void WispProcessor::resetWavetable()
+{
+    {
+        const juce::SpinLock::ScopedLockType lock (shapeLock);
+        wavetable = defaultWavetable;
+        customWavetable = false;
+    }
+
+    wavetableVersion.fetch_add (1);
 }
 
 //==============================================================================

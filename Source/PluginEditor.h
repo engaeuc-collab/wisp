@@ -305,24 +305,55 @@ private:
 };
 
 //==============================================================================
-class WispEditor final : public juce::AudioProcessorEditor,
+/** Shows the arp clock and the held pattern. */
+class ArpDisplay final : public juce::Component,
                          private juce::Timer
+{
+public:
+    explicit ArpDisplay (WispProcessor&);
+
+    void paint (juce::Graphics&) override;
+
+    void setTheme (const Theme& newTheme) { theme = newTheme; repaint(); }
+
+private:
+    void timerCallback() override;
+
+    WispProcessor& processor;
+    Theme theme;
+    int lastStep = -1;
+};
+
+//==============================================================================
+class WispEditor final : public juce::AudioProcessorEditor,
+                         private juce::Timer,
+                         public juce::FileDragAndDropTarget
 {
 public:
     explicit WispEditor (WispProcessor&);
     ~WispEditor() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
 private:
-    enum class Page { osc, fx };
+    enum class Page { osc, arp, fx };
 
     void setupKnob (int index, juce::Component& parent);
     void placeKnobRow (juce::Rectangle<int> area, int firstKnob, int count, int knobSize);
 
+    // Wavetable loading.
+    void chooseWavetable();
+    void loadWavetable (const juce::File&);
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray& files, int, int) override;
+
     void showPage (Page page);
     void layoutOscPage (juce::Rectangle<int> area);
+    void layoutArpPage (juce::Rectangle<int> area);
     void layoutFxPage (juce::Rectangle<int> area);
     void updateLfoControls();
 
@@ -344,10 +375,14 @@ private:
 
     void setThemeIndex (int index, bool animate);
     void applyTheme (const Theme& theme);
+    void selectProgram (int index);
+    void savePresetFile();
+    void loadPresetFile();
     void timerCallback() override;
 
-    static constexpr int numKnobs = 49;
-    static constexpr int firstFxKnob = 22;   // FX knobs follow the OSC page ones
+    static constexpr int numKnobs = 73;
+    static constexpr int firstArpKnob = 34;  // arp knobs follow the OSC page ones
+    static constexpr int firstFxKnob = 37;   // FX knobs follow the arp ones
     static constexpr int numThemes = 4;
     static constexpr int maxRack = FxRack::numTypes;
 
@@ -363,24 +398,33 @@ private:
 
     juce::Label brand, seasonLabel;
     TabButton oscTab { "OSC" };
+    TabButton arpTab { "ARP" };
     TabButton fxTab { "FX" };
     juce::ComboBox themeBox;
 
-    juce::Component oscPage, fxPage;
+    juce::Label presetLabel;
+    juce::ComboBox presetBox;
+    juce::TextButton prevPreset { "<" }, nextPreset { ">" };
+    std::unique_ptr<juce::FileChooser> presetChooser;
 
-    WaveDisplay waveA, waveB;
+    juce::Component oscPage, arpPage, fxPage;
+
+    WaveDisplay waveA, waveB, waveC;
     FilterDisplay filterDisplay;
+    ArpDisplay arpDisplay;
     juce::MidiKeyboardComponent keyboard;
 
     juce::Rectangle<int> keyboardFrame, hillsArea;
 
     SectionPanel oscAPanel { "OSC A", "B > A FM" };
     SectionPanel oscBPanel { "OSC B", "A > B FM" };
+    SectionPanel oscCPanel { "OSC C", "AUX" };
     SectionPanel filterPanel { "FILTER", "" };
     SectionPanel ampPanel { "AMP ENV", "ADSR" };
     SectionPanel lfoPanel { "LFO", "" };
     SectionPanel unisonPanel { "UNISON", "VOICES" };
     SectionPanel outPanel { "OUTPUT", "MASTER" };
+    SectionPanel arpPanel { "ARPEGGIATOR", "TEMPO SYNC" };
 
     // FX page.
     FxChrome fxChrome;
@@ -398,9 +442,21 @@ private:
 
     juce::Rectangle<int> fxListFrame, fxDetailFrame;
 
-    juce::ComboBox waveFxA, waveFxB, filterModeBox, distModeBox, filterTypeBox;
+    juce::ComboBox waveFxA, waveFxB, waveFxC, filterModeBox, distModeBox, filterTypeBox;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
-        waveFxAAttach, waveFxBAttach, filterModeAttach, distModeAttach, filterTypeAttach;
+        waveFxAAttach, waveFxBAttach, waveFxCAttach;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
+        filterModeAttach, distModeAttach, filterTypeAttach;
+
+    juce::ComboBox arpModeBox, arpRateBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>
+        arpModeAttach, arpRateAttach;
+    juce::Label arpModeLabel, arpRateLabel;
+
+    juce::TextButton loadWavButton { "LOAD WAV" };
+    juce::TextButton resetWavButton { "RESET" };
+    std::unique_ptr<juce::FileChooser> wavChooser;
+    bool fileDragActive = false;
 
     LfoDisplay lfoDisplay;
     juce::ComboBox lfoModeBox, lfoDivBox, lfoFeelBox;
@@ -412,11 +468,11 @@ private:
     juce::ToggleButton multiBandButton { "MULTI-BAND" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> multiBandAttach;
 
-    PowerButton oscAOn, oscBOn, voiceFilterOn;
+    PowerButton oscAOn, oscBOn, oscCOn, voiceFilterOn, arpOn;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>
-        oscAOnAttach, oscBOnAttach, voiceFilterOnAttach;
+        oscAOnAttach, oscBOnAttach, oscCOnAttach, voiceFilterOnAttach, arpOnAttach;
 
-    juce::Label waveFxLabelA, waveFxLabelB;
+    juce::Label waveFxLabelA, waveFxLabelB, waveFxLabelC;
     KnobWithLabel knobs[numKnobs];
 
     Page currentPage = Page::osc;

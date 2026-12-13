@@ -16,20 +16,23 @@ namespace FxRack
     enum Type
     {
         gate = 0, filter, phaser, chorus, distortion, eq, compressor, delay, reverb,
+        flanger, bitcrush, hyper,
         numTypes
     };
 
     inline const char* name (int type) noexcept
     {
         static const char* names[] = { "Spectral Gate", "Filter", "Phaser", "Chorus",
-                                       "Distortion", "EQ", "Compressor", "Delay", "Reverb" };
+                                       "Distortion", "EQ", "Compressor", "Delay", "Reverb",
+                                       "Flanger", "Bit Crusher", "Hyper" };
         return (type >= 0 && type < numTypes) ? names[type] : "";
     }
 
     inline const char* bypassParameter (int type) noexcept
     {
         static const char* ids[] = { "gate_on", "fxfilter_on", "phaser_on", "chorus_on",
-                                     "dist_on", "eq_on", "comp_on", "delay_on", "reverb_on" };
+                                     "dist_on", "eq_on", "comp_on", "delay_on", "reverb_on",
+                                     "flanger_on", "crush_on", "hyper_on" };
         return (type >= 0 && type < numTypes) ? ids[type] : "";
     }
 }
@@ -86,11 +89,26 @@ struct FxParams
     float reverbDamp = 0.5f;
     float reverbMix  = 0.0f;
 
+    // Flanger.
+    float flangerRate  = 0.30f;
+    float flangerDepth = 0.5f;
+    float flangerMix   = 0.0f;
+
+    // Bit crusher. bits is 1 .. 16, downsample is the hold length in samples.
+    float crushBits       = 8.0f;
+    float crushDownsample = 4.0f;
+    float crushMix        = 0.0f;
+
+    // Hyper: a wide, slowly moving stereo effect.
+    float hyperWidth = 0.5f;
+    float hyperRate  = 0.20f;
+    float hyperMix   = 0.0f;
+
     // The rack. order[0] is the first effect in the chain. A value of -1 is an
     // empty slot. bypass is indexed by effect type, not by slot.
-    int  order[FxRack::numTypes]  { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
-    bool bypass[FxRack::numTypes] { false, false, false, false, false,
-                                    false, false, false, false };
+    int  order[FxRack::numTypes]  { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+    bool bypass[FxRack::numTypes] { false, false, false, false, false, false,
+                                    false, false, false, false, false, false };
 };
 
 //==============================================================================
